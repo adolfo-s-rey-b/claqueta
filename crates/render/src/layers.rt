@@ -2,7 +2,8 @@
 
 use crate::media::picture_path;
 use crate::video::{Plan, even};
-use crate::{card, color};
+use crate::{card, color, matte};
+use claqueta_person::SIDE;
 use claqueta_draw::{Mark, Painter, Theme};
 use claqueta_store::{Item, Project};
 use claqueta_sys::words;
@@ -92,6 +93,8 @@ struct Build<'a> {
     width: u64,
     height: u64,
     rate: String,
+    /// Cuadros que dura el tramo.
+    len: u64,
     inputs: Vec<String>,
     count: usize,
     graph: Vec<String>,
@@ -116,9 +119,13 @@ impl Build<'_> {
     /// Los cuadros de un clip desde el cuadro `at` de la linea de tiempo, ya encuadrados. Nunca se acaban.
     /// `lead` cuadros antes de lo que el original tiene se cubren con el primero.
     fn picture(&mut self, c: &Clip, at: u64, lead: u64, clear: bool) -> Result<String, String> {
+        self.shown(c, item(self.p, c), at, lead, clear)
+    }
+
+    /// Igual, pero mostrado como dice `it`.
+    fn shown(&mut self, c: &Clip, it: &Item, at: u64, lead: u64, clear: bool) -> Result<String, String> {
         let p = self.p;
         let rate = self.rate.clone();
-        let it = item(p, c);
         let media = p.find(&it.media)?;
         let used = c.skip + (at - c.start);
         let first = source_frame(c, at);
@@ -150,6 +157,32 @@ impl Build<'_> {
         };
         args.push(path);
         let n = self.input(args);
+        let mut from = format!("{n}:v");
+        if it.cutout {
+            // La silueta sigue los mismos cuadros que la imagen y se ajusta a sus bordes reales.
+            let count = if media.still { 1 } else { source_frame(c, (at + self.len + 2 * windows(p).0).min(c.start + c.len) - 1) + 1 - first };
+            let file = matte::file(self.dir, p, media, first, count)?;
+            let mut args = words("-f rawvideo -pix_fmt gray -s");
+            args.push(format!("{SIDE}x{SIDE}"));
+            args.push("-r".to_string());
+            args.push(rate.clone());
+            args.push("-i".to_string());
+            args.push(file);
+            let k = self.input(args);
+            // Se ajusta en pequeno, que es rapido, y luego se agranda. `guided` puede pasarse un poco de los
+            // extremos y dar la vuelta, asi que recibe la silueta entre 64 y 191.
+            let small = 540.0 / mw.min(mh).max(1) as f64;
+            let (sw, sh) = (even((mw as f64 * small) as u64), even((mh as f64 * small) as u64));
+            let whole = if media.still { "format=rgba" } else { "format=yuva444p" };
+            self.graph.push(format!("[{from}]{chain}split=2[c{k}a][c{k}b]"));
+            self.graph.push(format!("[c{k}b]scale={sw}:{sh}:flags=area,format=gray[c{k}g]"));
+            self.graph.push(format!("[{k}:v]{chain}scale={sw}:{sh}:flags=bicubic,format=gray,lutyuv=y='64+val/2',tpad=stop=-1:stop_mode=clone[c{k}m]"));
+            self.graph.push(format!("[c{k}g][c{k}m]guided=radius=5:eps=0.002:guidance=on,lutyuv=y='clip((val-99)*3.2,0,255)',scale={mw}:{mh}:flags=bicubic,format=gray[c{k}s]"));
+            self.graph.push(format!("[c{k}a]{whole}[c{k}c]"));
+            self.graph.push(format!("[c{k}c][c{k}s]alphamerge[c{k}]"));
+            from = format!("c{k}");
+            chain = String::new();
+        }
         // El color va antes de escalar. Llega en BT.709 y sale en RGB, asi que el escalado lo devuelve a video.
         let color = color::filters(self.dir, p, media, &it.color)?;
         if !color.is_empty() && !media.still {
@@ -162,7 +195,7 @@ impl Build<'_> {
         chain.push_str(&format!(",setsar=1,tpad=start={lead}:start_mode=clone:stop=-1:stop_mode=clone,format={}",
             if clear { "yuva420p" } else { "yuv420p" }));
         let name = format!("p{n}");
-        self.graph.push(format!("[{n}:v]{chain}[{name}]"));
+        self.graph.push(format!("[{from}]{chain}[{name}]"));
         Ok(name)
     }
 
@@ -392,6 +425,19 @@ impl Build<'_> {
         Ok(out)
     }
 
+    /// La persona de la imagen principal, otra vez, encima de lo que haya.
+    fn person(&mut self, below: &str, main: &[Clip], at: u64) -> Result<String, String> {
+        let Some(c) = main.iter().find(|c| c.start <= at && at < c.start + c.len) else { return Ok(below.to_string()) };
+        if self.p.find(&item(self.p, c).media)?.drawing().is_some() {
+            return Ok(below.to_string());
+        }
+        let it = Item { cutout: true, ..item(self.p, c).clone() };
+        let top = self.shown(c, &it, at, 0, true)?;
+        let out = format!("h{}", self.count);
+        self.graph.push(format!("[{below}][{top}]overlay=0:0:format=yuv420[{out}]"));
+        Ok(out)
+    }
+
     /// El logo del video. `tint` lo pinta de un color.
     fn logo(&mut self, below: &str, tint: &str) -> Result<String, String> {
         let Some(logo) = self.p.logo.clone() else { return Ok(below.to_string()) };
@@ -418,11 +464,11 @@ impl Build<'_> {
 /// Entradas y filtros que dan la imagen desde `at`, sin los textos. La salida se llama [v].
 ///
 /// `text` es el rectangulo de los textos, si el tramo tiene: llegan por la entrada estandar.
-pub fn recipe(dir: &str, p: &Project, theme: &Theme, tracks: &[Vec<Clip>], at: u64,
+pub fn recipe(dir: &str, p: &Project, theme: &Theme, tracks: &[Vec<Clip>], at: u64, len: u64,
     text: Option<claqueta_draw::Box2>, photo: bool) -> Result<Recipe, String>
 {
     let (width, height) = (theme.width, theme.height);
-    let mut b = Build { dir, p, theme, width, height, rate: format!("{}/{}", p.fps_num, p.fps_den), inputs: Vec::new(), count: 0, graph: Vec::new() };
+    let mut b = Build { dir, p, theme, width, height, rate: format!("{}/{}", p.fps_num, p.fps_den), len, inputs: Vec::new(), count: 0, graph: Vec::new() };
     let (enter, leave) = windows(p);
     let mut layers: Vec<(usize, usize, Layer)> = Vec::new();
     for (level, track) in tracks.iter().enumerate() {
@@ -464,6 +510,9 @@ pub fn recipe(dir: &str, p: &Project, theme: &Theme, tracks: &[Vec<Clip>], at: u
             name = b.picture(&layers[n].2.clip, at, 0, false)?;
         }
         above = n + 1;
+        if item(p, &layers[n].2.clip).behind && layers[n].0 > 0 && !layers[above..].iter().any(|l| item(p, &l.2.clip).behind) {
+            name = b.person(&name, &tracks[0], at)?;
+        }
     }
     if name.is_empty() {
         let mut args = words("-f lavfi -i");
@@ -472,8 +521,12 @@ pub fn recipe(dir: &str, p: &Project, theme: &Theme, tracks: &[Vec<Clip>], at: u
         b.graph.push(format!("[{n}:v]format=yuv420p[black]"));
         name = "black".to_string();
     }
-    for (_, _, layer) in layers[above..].iter() {
+    for (i, (level, _, layer)) in layers.iter().enumerate().skip(above) {
         name = b.above(&name, layer, at)?;
+        // La persona va encima del ultimo apoyo que pidio quedar detras de ella.
+        if *level > 0 && item(p, &layer.clip).behind && !layers[i + 1..].iter().any(|l| item(p, &l.2.clip).behind) {
+            name = b.person(&name, &tracks[0], at)?;
+        }
     }
     // Manda el clip de mas arriba que llene la pantalla.
     let tint = layers.iter().rev().map(|(_, _, l)| item(p, &l.clip)).find(|it| it.place.is_none() && (!it.logo.is_empty() || !it.cutout))

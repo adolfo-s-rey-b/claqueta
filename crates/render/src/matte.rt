@@ -1,0 +1,68 @@
+//! La silueta de la persona en cada cuadro de una toma. Se calcula una vez y se guarda por partes.
+
+use crate::media::picture_path;
+use crate::{cache, exists, hash, own};
+use claqueta_person::{SIDE, masks};
+use claqueta_store::{Media, Project};
+use claqueta_sys::{run, words};
+
+/// Cuadros de cada parte guardada.
+const PART: u64 = 120;
+
+/// Las mascaras de `count` cuadros de la copia de trabajo, desde `first`.
+fn look(dir: &str, p: &Project, m: &Media, first: u64, count: u64) -> Result<Vec<u8>, String> {
+    let mut args = words("-v error -nostdin");
+    if first > 0 {
+        args.push("-ss".to_string());
+        args.push(format!("{:.6}", (first as f64 - 0.5) * p.fps_den as f64 / p.fps_num as f64));
+    }
+    args.push("-i".to_string());
+    args.push(picture_path(dir, m));
+    args.push("-vf".to_string());
+    args.push(format!("scale={SIDE}:{SIDE}:flags=area{},format=rgb24", if m.still { "" } else { ":in_color_matrix=bt709:in_range=tv" }));
+    args.extend(words("-fps_mode passthrough -frames:v"));
+    args.push(format!("{count}"));
+    args.extend(words("-f rawvideo -"));
+    let images = run("ffmpeg", &args)?;
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    masks(&images, (cores / 2).max(1))
+}
+
+fn store(path: &str, bytes: &[u8]) -> Result<(), String> {
+    let fresh = format!("{path}.{}-parte", own());
+    std::fs::write(&fresh, bytes).map_err(|e| format!("{fresh}: {e}"))?;
+    std::fs::rename(&fresh, path).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Un archivo con las mascaras de los cuadros `first` a `first + count`, una tras otra, en grises de SIDE x SIDE.
+pub fn file(dir: &str, p: &Project, m: &Media, first: u64, count: u64) -> Result<String, String> {
+    let folder = cache(dir)?;
+    let frames = if m.still { 1 } else { m.frames };
+    let first = first.min(frames - 1);
+    let count = count.min(frames - first).max(1);
+    let path = format!("{folder}/k-{}.gray", hash(&format!("v1 {} {first} {count}", m.key)));
+    if exists(&path) {
+        return Ok(path);
+    }
+    let part = |i: u64| format!("{folder}/s-{}-{i}.gray", m.key);
+    let (a, b) = (first / PART, (first + count - 1) / PART);
+    // Para mirar un cuadro suelto no hace falta calcular toda su parte.
+    if count <= 2 && !exists(&part(a)) {
+        store(&path, &look(dir, p, m, first, count)?)?;
+        return Ok(path);
+    }
+    let area = SIDE * SIDE;
+    let mut all = Vec::with_capacity(count as usize * area);
+    for i in a..=b {
+        let name = part(i);
+        if !exists(&name) {
+            store(&name, &look(dir, p, m, i * PART, PART.min(frames - i * PART))?)?;
+        }
+        let bytes = std::fs::read(&name).map_err(|e| format!("{name}: {e}"))?;
+        let from = first.max(i * PART) - i * PART;
+        let to = (first + count).min((i + 1) * PART) - i * PART;
+        all.extend_from_slice(bytes.get(from as usize * area..to as usize * area).ok_or(format!("{name} esta incompleto. Borralo e intenta de nuevo."))?);
+    }
+    store(&path, &all)?;
+    Ok(path)
+}

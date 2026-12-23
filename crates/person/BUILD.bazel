@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "claqueta_person",
+    srcs = glob(["src/**"]),
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//library/std",
+        "@rattle_libs//lib/encoding:rattle_encoding",
+    ],
+)

@@ -6,6 +6,7 @@ mod audio;
 mod card;
 mod color;
 mod layers;
+mod matte;
 mod media;
 mod video;
 

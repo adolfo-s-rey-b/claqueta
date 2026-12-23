@@ -152,7 +152,7 @@ pub fn render(dir: &str, p: &Project, spoken: &[Spoken], out: &str, quality: Qua
     let mut names = Vec::new();
     let mut tasks: Vec<Task> = Vec::new();
     for piece in list.iter() {
-        let picture = layers::recipe(dir, p, &plan.theme, &tracks, piece.start, None, false)?;
+        let picture = layers::recipe(dir, p, &plan.theme, &tracks, piece.start, piece.end - piece.start, None, false)?;
         let key = format!("v3 {}\n{}\n{}\n{}", picture.args.join("\n"), piece.end - piece.start, encoder(p, quality).join(" "),
             plan.key(p, piece.start, piece.end)?);
         let name = format!("t-{}.mp4", hash(&key));
@@ -208,7 +208,7 @@ fn encoder(p: &Project, quality: Quality) -> Vec<String> {
 /// Produce un tramo. Los textos se pintan aqui y viajan a FFmpeg cuadro por cuadro.
 fn shoot(dir: &str, p: &Project, plan: &Plan, tracks: &[Vec<Clip>], task: &Task, out: &str, quality: Quality) -> Result<(), String> {
     let mut painter = layers::painter(plan, p, task.from, task.to)?;
-    let recipe = layers::recipe(dir, p, &plan.theme, tracks, task.from, painter.as_ref().map(|x| x.area), !out.ends_with(".mp4"))?;
+    let recipe = layers::recipe(dir, p, &plan.theme, tracks, task.from, task.to - task.from, painter.as_ref().map(|x| x.area), !out.ends_with(".mp4"))?;
     let mut args = words("-v error -y");
     args.extend(recipe.args);
     args.push("-frames:v".to_string());

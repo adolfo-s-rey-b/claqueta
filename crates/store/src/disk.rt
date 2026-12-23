@@ -55,7 +55,7 @@ pub fn copy(dir: &str, to: &str, width: u64, height: u64) -> Result<Project, Str
             let path = entry.map_err(|e| format!("{from}: {e}"))?.path();
             let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
             // De la cache sirven las copias de trabajo y lo medido, no los tramos ya producidos.
-            if folder == "cache" && !["m-", "w-", "v-", "c-", "l-"].iter().any(|k| name.starts_with(k)) {
+            if folder == "cache" && !["m-", "w-", "v-", "c-", "l-", "s-"].iter().any(|k| name.starts_with(k)) {
                 continue;
             }
             let (source, target) = (format!("{from}/{name}"), format!("{into}/{name}"));
