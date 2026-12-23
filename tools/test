@@ -1,5 +1,23 @@
 #!/usr/bin/env bash
-# Pruebas que ejecutan programas de verdad. Las demostraciones las hace `bazel build`.
+# Pruebas que ejecutan programas de verdad, varias a la vez. Las demostraciones las hace `bazel build`.
+#   tools/test [NOMBRE]    solo las que contengan NOMBRE
 set -euo pipefail
 cd "$(dirname "$0")/.."
-exec tools/dev python3 -m unittest discover -s tests -p 'test_*.py' -v
+exec tools/dev python3 -B - "${1:-}" <<'PY'
+import concurrent.futures, os, subprocess, sys, time, unittest
+sys.path.insert(0, "tests")
+def flat(s):
+    for t in s:
+        if isinstance(t, unittest.TestSuite): yield from flat(t)
+        else: yield t.id()
+names = [n for n in flat(unittest.defaultTestLoader.discover("tests")) if sys.argv[1] in n]
+def run(name):
+    t = time.time(); r = subprocess.run([sys.executable, "-B", "-m", "unittest", name], cwd="tests", capture_output=True, text=True)
+    return name, r.returncode, time.time() - t, r.stderr
+bad = 0
+with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 3)) as pool:
+    for name, code, took, log in pool.map(run, names):
+        print("bien " if code == 0 else "FALLA", name, f"{took:.1f} s"); bad += code != 0
+        if code: print(log[-2500:])
+print(f"{len(names) - bad} de {len(names)} pruebas bien"); sys.exit(bool(bad) or not names)
+PY

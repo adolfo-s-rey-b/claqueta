@@ -1,0 +1,32 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, false, inl, inr, ltb, refl, true, ℕ, ⊤,
+    ◌&&◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.claqueta_plan.types use Piece
+from Rattle.claqueta_plan.specs use Clear, Tiles, Whole, next_edge
+
+pub edge_small : (from best : ℕ) (edges : List ℕ) → next_edge from best edges ≤ best
+edge_small from best [] = grind
+edge_small from best (e ∷ rest) = grind (edge_small from (cond (ltb from e && ltb e best) e best) rest)
+
+pub edge_moves : (from best : ℕ) (edges : List ℕ) → from < best → from < next_edge from best edges
+edge_moves from best [] p = p
+edge_moves from best (e ∷ rest) p =
+  edge_moves from (cond (ltb from e && ltb e best) e best) rest grind
+
+-- Entre `from` y el borde elegido no queda otro.
+pub edge_clear : (from best : ℕ) (edges : List ℕ) → Clear from (next_edge from best edges) edges
+edge_clear from best [] = _
+edge_clear from best (e ∷ rest) =
+  (grind (edge_small from (cond (ltb from e && ltb e best) e best) rest),
+   edge_clear from (cond (ltb from e && ltb e best) e best) rest)
+
+pub tiles_push : (from mid : ℕ) (done : List Piece) (p : Piece) →
+  Tiles from mid done → p.start ≡ mid → p.start < p.end → Tiles from p.end (done ++ [ p ])
+tiles_push from mid [] p t s o = grind
+tiles_push from mid (q ∷ rest) p t s o = (t.0, t.1, tiles_push q.end mid rest p t.2 s o)
+
+pub whole_push : (edges : List ℕ) (done : List Piece) (p : Piece) →
+  Whole edges done → Clear p.start p.end edges → Whole edges (done ++ [ p ])
+whole_push edges [] p w c = (c, _)
+whole_push edges (q ∷ rest) p w c = (w.0, whole_push edges rest p w.1 c)

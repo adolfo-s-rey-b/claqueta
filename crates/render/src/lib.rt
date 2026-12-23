@@ -1,0 +1,42 @@
+#![dialect(Rust)]
+
+//! Del proyecto al archivo de video.
+
+mod audio;
+mod media;
+mod video;
+
+pub use media::import;
+pub use video::{Quality, Summary, frame, render};
+
+/// Resume un texto en 16 letras, para nombrar archivos de la cache. No es criptografico.
+pub(crate) fn hash(text: &str) -> String {
+    let (mut a, mut b) = (0xcbf29ce484222325u64, 0x9e3779b97f4a7c15u64);
+    for byte in text.bytes() {
+        a = (a ^ byte as u64).wrapping_mul(0x100000001b3);
+        b = (b.rotate_left(5) ^ byte as u64).wrapping_mul(0x2545f4914f6cdd1d);
+    }
+    format!("{:016x}{:016x}", a, b)
+}
+
+pub(crate) fn cache(dir: &str) -> Result<String, String> {
+    let path = format!("{dir}/.claqueta/cache");
+    std::fs::create_dir_all(&path).map_err(|e| format!("No puedo crear {path}: {e}"))?;
+    Ok(path)
+}
+
+pub(crate) fn exists(path: &str) -> bool {
+    std::fs::metadata(path).is_ok()
+}
+
+/// Produce un archivo de la cache con FFmpeg, y le da su nombre solo cuando esta completo.
+pub(crate) fn make(path: &str, mut args: Vec<String>) -> Result<(), String> {
+    let dot = path.rfind('.').unwrap_or(path.len());
+    let fresh = format!("{}.parte{}", &path[..dot], &path[dot..]);
+    args.push(fresh.clone());
+    if let Err(e) = claqueta_sys::run("ffmpeg", &args) {
+        let _ = std::fs::remove_file(&fresh);
+        return Err(e);
+    }
+    std::fs::rename(&fresh, path).map_err(|e| format!("No puedo escribir {path}: {e}"))
+}

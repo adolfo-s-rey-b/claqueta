@@ -1,0 +1,150 @@
+//! La mezcla se hace aqui, muestra por muestra, para que imagen y sonido no se separen.
+
+use crate::media::audio_path;
+use crate::{exists, hash, make};
+use claqueta_store::Project;
+use claqueta_sys::words;
+use claqueta_time::sample_at;
+use std::fs::File;
+use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
+
+/// Un sonido que suena de `start` a `end`, en muestras de la mezcla.
+struct Voice {
+    path: String,
+    start: u64,
+    end: u64,
+    /// Muestra del archivo que suena en `start`.
+    source: u64,
+    gain: f64,
+    fade_in: bool,
+    fade_out: bool,
+}
+
+/// Rampa de 5 ms en cada corte, para que no suene un clic.
+const FADE: u64 = 240;
+
+pub fn mix(dir: &str, p: &Project, out: &str) -> Result<(), String> {
+    let voices = voices(dir, p)?;
+    let total = sample_at(p.total(), p.sample_rate, p.fps_num, p.fps_den);
+    let file = File::create(out).map_err(|e| format!("No puedo escribir {out}: {e}"))?;
+    let mut writer = BufWriter::new(file);
+    let window = p.sample_rate;
+    let mut files: Vec<Option<File>> = voices.iter().map(|_| None).collect();
+    let mut at = 0;
+    while at < total {
+        let end = if at + window < total { at + window } else { total };
+        let mut sum = vec![0.0f64; ((end - at) * 2) as usize];
+        for (i, v) in voices.iter().enumerate() {
+            if v.end <= at {
+                files[i] = None;
+                continue;
+            }
+            if end <= v.start {
+                continue;
+            }
+            if files[i].is_none() {
+                files[i] = Some(File::open(&v.path).map_err(|e| format!("{}: {e}", v.path))?);
+            }
+            if let Some(f) = files[i].as_mut() {
+                add(v, f, at, end, &mut sum).map_err(|e| format!("{}: {e}", v.path))?;
+            }
+        }
+        let mut bytes = Vec::with_capacity(sum.len() * 2);
+        for x in sum.iter() {
+            let y = if *x > 32767.0 { 32767.0 } else if *x < -32768.0 { -32768.0 } else { *x };
+            let n = (if y < 0.0 { y - 0.5 } else { y + 0.5 }) as i16;
+            bytes.extend_from_slice(&n.to_le_bytes());
+        }
+        writer.write_all(&bytes).map_err(|e| format!("{out}: {e}"))?;
+        at = end;
+    }
+    writer.flush().map_err(|e| format!("{out}: {e}"))
+}
+
+fn add(v: &Voice, f: &mut File, at: u64, end: u64, sum: &mut [f64]) -> std::io::Result<()> {
+    let first = if v.start > at { v.start } else { at };
+    let last = if v.end < end { v.end } else { end };
+    f.seek(SeekFrom::Start((v.source + (first - v.start)) * 4))?;
+    let mut bytes = Vec::with_capacity(((last - first) * 4) as usize);
+    // Si el original se acaba antes, el resto queda en silencio.
+    Read::by_ref(f).take((last - first) * 4).read_to_end(&mut bytes)?;
+    for i in 0..bytes.len() / 4 {
+        let t = first + i as u64;
+        let mut gain = v.gain;
+        if v.fade_in && t - v.start < FADE {
+            gain *= (t - v.start) as f64 / FADE as f64;
+        }
+        if v.fade_out && v.end - 1 - t < FADE {
+            gain *= (v.end - 1 - t) as f64 / FADE as f64;
+        }
+        let place = ((t - at) * 2) as usize;
+        let left = i16::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1]]);
+        let right = i16::from_le_bytes([bytes[i * 4 + 2], bytes[i * 4 + 3]]);
+        sum[place] += left as f64 * gain;
+        sum[place + 1] += right as f64 * gain;
+    }
+    Ok(())
+}
+
+fn voices(dir: &str, p: &Project) -> Result<Vec<Voice>, String> {
+    let sample = |frame: u64| sample_at(frame, p.sample_rate, p.fps_num, p.fps_den);
+    let mut all: Vec<Voice> = Vec::new();
+    for track in p.audio.iter() {
+        // Donde empezaria a sonar el clip siguiente si continuara el anterior.
+        let mut flow: Option<(u64, u32, u64, u64)> = None;
+        for c in track.clips.iter() {
+            let item = &p.items[c.item as usize];
+            let media = p.find(&item.media)?;
+            let mut path = audio_path(dir, &media.key);
+            let source = if c.num == c.den {
+                sample(c.origin + c.skip)
+            } else {
+                path = stretched(dir, p, &path, c.origin, c.num, c.den)?;
+                sample(c.skip)
+            };
+            let follows = flow == Some((c.start, c.item, c.origin, c.skip));
+            if follows {
+                if let Some(last) = all.last_mut() {
+                    last.fade_out = false;
+                }
+            }
+            all.push(Voice {
+                path,
+                start: sample(c.start),
+                end: sample(c.start + c.len),
+                source,
+                gain: 10.0f64.powf(item.volume_db / 20.0),
+                fade_in: !follows,
+                fade_out: true,
+            });
+            flow = Some((c.start + c.len, c.item, c.origin, c.skip + c.len));
+        }
+    }
+    Ok(all)
+}
+
+/// El sonido a otra velocidad y con el mismo tono, desde el cuadro `origin`.
+fn stretched(dir: &str, p: &Project, path: &str, origin: u64, num: u32, den: u32) -> Result<String, String> {
+    let from = sample_at(origin, p.sample_rate, p.fps_num, p.fps_den);
+    let mut speed = num as f64 / den as f64;
+    let mut filter = format!("atrim=start_sample={from},asetpts=PTS-STARTPTS");
+    while speed < 0.5 {
+        filter.push_str(",atempo=0.5");
+        speed /= 0.5;
+    }
+    filter.push_str(&format!(",atempo={speed:.6}"));
+    let copy = format!("{dir}/.claqueta/cache/v-{}.pcm", hash(&format!("{path} {filter}")));
+    if !exists(&copy) {
+        let rate = format!("{}", p.sample_rate);
+        let mut args = words("-v error -nostdin -y -f s16le -ac 2 -ar");
+        args.push(rate.clone());
+        args.push("-i".to_string());
+        args.push(path.to_string());
+        args.push("-af".to_string());
+        args.push(filter);
+        args.extend(words("-ac 2 -f s16le -ar"));
+        args.push(rate);
+        make(&copy, args)?;
+    }
+    Ok(copy)
+}

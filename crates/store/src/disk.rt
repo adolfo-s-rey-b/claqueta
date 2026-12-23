@@ -1,0 +1,77 @@
+//! Lectura y escritura. Cada cambio deja una copia en `.claqueta/historial`.
+
+use crate::{Project, Track, VERSION};
+use std::fs;
+
+fn file(dir: &str) -> String {
+    format!("{dir}/claqueta.json")
+}
+
+fn past(dir: &str, revision: u64) -> String {
+    format!("{dir}/.claqueta/historial/{revision}.json")
+}
+
+pub fn create(dir: &str, fps_num: u64, fps_den: u64, width: u64, height: u64) -> Result<Project, String> {
+    if fs::metadata(&file(dir)).is_ok() {
+        return Err(format!("Ya hay un proyecto en {dir}."));
+    }
+    let project = Project {
+        version: VERSION,
+        revision: 0,
+        fps_num,
+        fps_den,
+        sample_rate: 48000,
+        width,
+        height,
+        media: Vec::new(),
+        items: Vec::new(),
+        video: vec![Track { clips: Vec::new() }],
+        audio: vec![Track { clips: Vec::new() }],
+    };
+    project.check()?;
+    write(dir, &project)?;
+    Ok(project)
+}
+
+pub fn load(dir: &str) -> Result<Project, String> {
+    read(&file(dir))
+}
+
+fn read(path: &str) -> Result<Project, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("No puedo leer {path}: {e}"))?;
+    let project: Project = rattle_json::from_str(&text).map_err(|e| format!("{path} no es un proyecto valido: {e}"))?;
+    project.check()?;
+    Ok(project)
+}
+
+/// Guarda un cambio como una revision nueva.
+pub fn save(dir: &str, project: &mut Project) -> Result<(), String> {
+    project.check()?;
+    project.revision += 1;
+    write(dir, project)
+}
+
+/// Vuelve a la revision anterior.
+pub fn undo(dir: &str) -> Result<Project, String> {
+    let now = load(dir)?;
+    if now.revision == 0 {
+        return Err("No hay nada que deshacer.".to_string());
+    }
+    let project = read(&past(dir, now.revision - 1))?;
+    write(dir, &project)?;
+    Ok(project)
+}
+
+fn write(dir: &str, project: &Project) -> Result<(), String> {
+    let text = rattle_json::to_string_pretty(project).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&format!("{dir}/.claqueta/historial")).map_err(|e| format!("No puedo escribir en {dir}: {e}"))?;
+    put(&past(dir, project.revision), &text)?;
+    put(&file(dir), &text)
+}
+
+/// Escribe al lado y luego cambia el nombre, para no dejar nunca un archivo a medias.
+fn put(path: &str, text: &str) -> Result<(), String> {
+    let fresh = format!("{path}.nuevo");
+    fs::write(&fresh, text.as_bytes()).map_err(|e| format!("No puedo escribir {path}: {e}"))?;
+    fs::rename(&fresh, path).map_err(|e| format!("No puedo escribir {path}: {e}"))
+}

@@ -1,0 +1,41 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Parte la linea de tiempo en tramos que se procesan y se guardan por separado.
+
+/// Un tramo de cuadros: desde `start`, sin incluir `end`.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// El primer borde despues de `from`, o `total` si no hay.
+pub fn next_edge(edges: &[u64], from: u64, total: u64) -> u64
+    ensures { result ≡ specs.next_edge from total edges.now }
+{
+    let mut best = total;
+    for &edge in edges {
+        if from < edge && edge < best {
+            best = edge;
+        }
+    }
+    best
+}
+
+/// Tramos que cubren de 0 a `total` una sola vez, y que ningun borde parte por dentro.
+///
+/// Dentro de un tramo se ven siempre los mismos clips, asi que cada uno se procesa con una sola orden.
+pub fn pieces(edges: &[u64], total: u64) -> Vec<Piece>
+    ensures tiles { specs.Tiles 0 total result }
+    ensures whole { specs.Whole edges.now result }
+{
+    let mut done = Vec::new();
+    let mut at = 0;
+    while at < total {
+        let end = next_edge(edges, at, total);
+        done.push(Piece { start: at, end });
+        at = end;
+    }
+    done
+}

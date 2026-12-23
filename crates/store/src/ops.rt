@@ -1,0 +1,265 @@
+//! Las operaciones que pide el agente. Un lote se aplica entero o no se aplica.
+
+use crate::{Item, Project, Track};
+use claqueta_timeline::{Clip, MAX_FRAMES};
+use rattle_json::Serde;
+
+/// Una operacion. Los tiempos van en segundos y se ajustan al cuadro mas cercano.
+#[derive(Serde, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    pub op: String,
+    pub media: Option<String>,
+    /// Momento de la linea de tiempo.
+    pub at: Option<f64>,
+    /// Tramo: del original en append, insert y overlay; de la linea de tiempo en remove.
+    pub from: Option<f64>,
+    pub to: Option<f64>,
+    pub length: Option<f64>,
+    pub speed: Option<f64>,
+    pub fit: Option<String>,
+    pub focus_x: Option<f64>,
+    pub focus_y: Option<f64>,
+    pub volume_db: Option<f64>,
+}
+
+#[derive(Serde)]
+pub struct Report {
+    pub applied: u64,
+    pub seconds_before: f64,
+    pub seconds_after: f64,
+    pub notes: Vec<String>,
+}
+
+pub fn apply(project: &mut Project, edits: &[Edit]) -> Result<Report, String> {
+    let before = project.seconds(project.total());
+    let mut draft = project.clone();
+    let mut notes = Vec::new();
+    for (i, edit) in edits.iter().enumerate() {
+        one(&mut draft, edit, &mut notes).map_err(|e| format!("Operacion {} ({}): {e} No se aplico ninguna.", i + 1, edit.op))?;
+    }
+    draft.check()?;
+    *project = draft;
+    Ok(Report {
+        applied: edits.len() as u64,
+        seconds_before: before,
+        seconds_after: project.seconds(project.total()),
+        notes,
+    })
+}
+
+fn frame(p: &Project, name: &str, value: Option<f64>) -> Result<u64, String> {
+    let Some(seconds) = value else {
+        return Err(format!("Falta \"{name}\", en segundos."));
+    };
+    if !(seconds >= 0.0 && seconds <= 200000.0) {
+        return Err(format!("\"{name}\" debe estar entre 0 y 200000 segundos."));
+    }
+    let frames = (seconds * p.fps_num as f64 / p.fps_den as f64 + 0.5) as u64;
+    if frames > MAX_FRAMES {
+        return Err(format!("\"{name}\" pasa del limite de {MAX_FRAMES} cuadros."));
+    }
+    Ok(frames)
+}
+
+/// La velocidad como fraccion, con milesimas.
+fn speed(value: Option<f64>) -> Result<(u32, u32), String> {
+    let Some(v) = value else { return Ok((1, 1)) };
+    if !(v >= 0.1 && v <= 20.0) {
+        return Err("\"speed\" debe estar entre 0.1 y 20.".to_string());
+    }
+    let (mut a, mut b) = ((v * 1000.0 + 0.5) as u32, 1000u32);
+    let (mut x, mut y) = (a, b);
+    while y != 0 {
+        let rest = x % y;
+        x = y;
+        y = rest;
+    }
+    a /= x;
+    b /= x;
+    Ok((a, b))
+}
+
+fn share(name: &str, value: Option<f64>, usual: f64) -> Result<f64, String> {
+    let v = value.unwrap_or(usual);
+    if v >= 0.0 && v <= 1.0 { Ok(v) } else { Err(format!("\"{name}\" debe estar entre 0 y 1.")) }
+}
+
+/// Prepara el clip que piden `media`, `from`, `to` y `speed`, puesto en `start`.
+fn clip(p: &mut Project, e: &Edit, start: u64, notes: &mut Vec<String>) -> Result<(Clip, bool, bool), String> {
+    let id = e.media.clone().ok_or("Falta \"media\".".to_string())?;
+    let media = p.find(&id)?.clone();
+    let from = if e.from.is_some() { frame(p, "from", e.from)? } else { 0 };
+    let mut to = if e.to.is_some() { frame(p, "to", e.to)? } else { media.frames };
+    if to > media.frames {
+        notes.push(format!("{id} dura {} s; se uso hasta el final.", p.seconds(media.frames)));
+        to = media.frames;
+    }
+    if from >= to {
+        return Err(format!("El tramo de {id} queda vacio: \"from\" debe ser menor que \"to\"."));
+    }
+    let (num, den) = speed(e.speed)?;
+    let len = (to - from) * den as u64 / num as u64;
+    if len == 0 || start + len > MAX_FRAMES {
+        return Err("El clip queda demasiado corto o demasiado largo.".to_string());
+    }
+    let mut item = Item { media: id, fit: "fill".to_string(), focus_x: 0.5, focus_y: 0.5, volume_db: 0.0 };
+    look(&mut item, e)?;
+    p.items.push(item);
+    let c = Clip { item: (p.items.len() - 1) as u32, start, len, origin: from, skip: 0, num, den };
+    Ok((c, media.has_video, media.has_audio))
+}
+
+fn look(item: &mut Item, e: &Edit) -> Result<(), String> {
+    if let Some(fit) = &e.fit {
+        if fit != "fill" && fit != "fit" {
+            return Err("\"fit\" debe ser \"fill\" o \"fit\".".to_string());
+        }
+        item.fit = fit.clone();
+    }
+    item.focus_x = share("focus_x", e.focus_x, item.focus_x)?;
+    item.focus_y = share("focus_y", e.focus_y, item.focus_y)?;
+    if let Some(v) = e.volume_db {
+        if !(v >= -60.0 && v <= 20.0) {
+            return Err("\"volume_db\" debe estar entre -60 y 20.".to_string());
+        }
+        item.volume_db = v;
+    }
+    Ok(())
+}
+
+/// Aplica lo mismo a todas las pistas, para que voz e imagen se muevan juntas.
+fn everywhere(p: &mut Project, change: impl Fn(&[Clip]) -> Vec<Clip>) {
+    for track in p.video.iter_mut() {
+        *track = Track::from_clips(&change(&track.to_clips()));
+    }
+    for track in p.audio.iter_mut() {
+        *track = Track::from_clips(&change(&track.to_clips()));
+    }
+}
+
+fn put(track: &mut Track, clip: Clip) {
+    let mut clips = track.to_clips();
+    clips.push(clip);
+    clips.sort_by(|a, b| a.start.cmp(&b.start));
+    *track = Track::from_clips(&clips);
+}
+
+fn free(track: &Track, clip: &Clip) -> bool {
+    track.clips.iter().all(|c| c.start + c.len <= clip.start || clip.start + clip.len <= c.start)
+}
+
+fn room(p: &mut Project, at: u64, size: u64) -> Result<(), String> {
+    if at > p.total() {
+        return Err(format!("El video dura {} s.", p.seconds(p.total())));
+    }
+    if p.total() + size > MAX_FRAMES {
+        return Err("El video queda demasiado largo.".to_string());
+    }
+    everywhere(p, |clips| claqueta_timeline::make_room(clips, at, size));
+    Ok(())
+}
+
+fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String> {
+    match e.op.as_str() {
+        "append" | "insert" => {
+            let at = if e.op == "append" { p.total() } else { frame(p, "at", e.at)? };
+            let (c, has_video, has_audio) = clip(p, e, at, notes)?;
+            room(p, at, c.len)?;
+            if has_video {
+                put(&mut p.video[0], c);
+            }
+            if has_audio {
+                put(&mut p.audio[0], c);
+            }
+            Ok(())
+        }
+        // Tapa la imagen sin tocar la voz.
+        "overlay" => {
+            let at = frame(p, "at", e.at)?;
+            let (c, has_video, _) = clip(p, e, at, notes)?;
+            if !has_video {
+                return Err("Ese material no tiene imagen.".to_string());
+            }
+            let mut level = 1;
+            while level < p.video.len() && !free(&p.video[level], &c) {
+                level += 1;
+            }
+            if level == p.video.len() {
+                p.video.push(Track { clips: Vec::new() });
+            }
+            put(&mut p.video[level], c);
+            Ok(())
+        }
+        // Pone un sonido sin mover nada.
+        "sound" => {
+            let at = frame(p, "at", e.at)?;
+            let (c, _, has_audio) = clip(p, e, at, notes)?;
+            if !has_audio {
+                return Err("Ese material no tiene sonido.".to_string());
+            }
+            let mut level = 1;
+            while level < p.audio.len() && !free(&p.audio[level], &c) {
+                level += 1;
+            }
+            if level == p.audio.len() {
+                p.audio.push(Track { clips: Vec::new() });
+            }
+            put(&mut p.audio[level], c);
+            Ok(())
+        }
+        "split" => {
+            let at = frame(p, "at", e.at)?;
+            everywhere(p, |clips| claqueta_timeline::split(clips, at));
+            Ok(())
+        }
+        "remove" => {
+            let (from, to) = (frame(p, "from", e.from)?, frame(p, "to", e.to)?);
+            if from >= to {
+                return Err("\"from\" debe ser menor que \"to\".".to_string());
+            }
+            if from >= p.total() {
+                return Err(format!("El video dura {} s.", p.seconds(p.total())));
+            }
+            everywhere(p, |clips| claqueta_timeline::remove(clips, from, to));
+            Ok(())
+        }
+        "gap" => {
+            let (at, size) = (frame(p, "at", e.at)?, frame(p, "length", e.length)?);
+            room(p, at, size)
+        }
+        // Cambia el aspecto o el volumen del clip principal que esta en `at`.
+        "set" => {
+            let at = frame(p, "at", e.at)?;
+            let mut hit = None;
+            for tracks in [&p.video, &p.audio] {
+                for track in tracks.iter() {
+                    for c in track.clips.iter() {
+                        if hit.is_none() && c.start <= at && at < c.start + c.len {
+                            hit = Some((c.item, c.start));
+                        }
+                    }
+                }
+            }
+            let Some((item, start)) = hit else {
+                return Err("No hay ningun clip en ese momento.".to_string());
+            };
+            let mut fresh = p.items[item as usize].clone();
+            look(&mut fresh, e)?;
+            p.items.push(fresh);
+            let id = (p.items.len() - 1) as u32;
+            for track in p.video.iter_mut() {
+                for c in track.clips.iter_mut() {
+                    if c.item == item && c.start == start { c.item = id; }
+                }
+            }
+            for track in p.audio.iter_mut() {
+                for c in track.clips.iter_mut() {
+                    if c.item == item && c.start == start { c.item = id; }
+                }
+            }
+            Ok(())
+        }
+        _ => Err("No existe. Usa append, insert, overlay, sound, split, remove, gap o set.".to_string()),
+    }
+}

@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "claqueta_store",
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/time:claqueta_time",
+        "//crates/timeline:claqueta_timeline",
+        "@rattle//library/std",
+        "@rattle_libs//lib/json:rattle_json",
+    ],
+)
