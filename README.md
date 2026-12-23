@@ -34,6 +34,12 @@ Cada elemento de la imagen es una línea de JSON sobre un fondo de prueba. Ver [
 - **Los cálculos delicados están demostrados.** Que dividir un clip no cambie la imagen, o que quitar un tramo corra todo lo
   demás exactamente lo debido, no solo se prueba: se demuestra para cualquier caso. Ver [qué está demostrado](docs/PROOFS.md).
 
+## Cuánto tarda
+
+En un computador sin tarjeta gráfica (Intel i7-8700), un agente en una sesión nueva recibió dos tomas con errores, un guion, una foto y una
+canción. Entregó dos videos de 28 segundos, vertical y horizontal, en 6 minutos y 11 segundos, contando lo que el agente pensó. Las
+tomas eran sintéticas: falta repetirlo con una persona real.
+
 ## Sobre Rattle
 
 Claqueta está escrita en [Rattle](https://github.com/anthropics/rattle), un lenguaje que Anthropic publicó el 17 de diciembre

@@ -7,7 +7,7 @@ mod mcp;
 
 use claqueta_render::{Quality, Spoken, frame, import, render, sheet};
 use claqueta_speech::{Phrase, Repeat, Transcript, Word, compare, fillers, phrases, repeats, silences, spoken, transcribe};
-use claqueta_store::{Edit, Project, Track, apply, create, load, save, undo};
+use claqueta_store::{Edit, Project, Track, apply, copy, create, load, save, undo};
 use rattle_json::{Json, json, to_value};
 
 struct Args {
@@ -251,6 +251,10 @@ pub fn run(all: Vec<String>, input: Option<String>) -> Result<String, String> {
             let report = apply(&mut p, &edits)?;
             save(dir, &mut p)?;
             done(&p, report)
+        }
+        ["copy", dir, to] => {
+            let p = resized(dir, &a.size)?;
+            Ok(show(&copy(dir, to, p.width, p.height)?)?.encode())
         }
         ["show", dir] => Ok(show(&load(dir)?)?.encode()),
         ["undo", dir] => Ok(show(&undo(dir)?)?.encode()),

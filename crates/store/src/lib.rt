@@ -5,7 +5,7 @@
 mod disk;
 mod ops;
 
-pub use disk::{create, load, save, undo};
+pub use disk::{copy, create, load, save, undo};
 pub use ops::{Edit, Report, apply};
 
 use claqueta_draw::{Caption, Graphic};

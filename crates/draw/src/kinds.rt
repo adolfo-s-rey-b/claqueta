@@ -22,6 +22,9 @@ pub struct Graphic {
     pub suffix: String,
     /// Centro vertical, de 0 a 1. Sin valor, el usual de cada tipo.
     pub y: Option<f64>,
+    /// Centro horizontal, de 0 a 1.
+    #[serde(default)]
+    pub x: Option<f64>,
     pub size: f64,
     pub enter: String,
 }
@@ -293,7 +296,7 @@ pub fn graphic_marks(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> 
             for (i, (row, end_y)) in rows.iter().enumerate() {
                 let s = picture(row, 0.0, from_y, wide, end_y - from_y + small * 0.2)?;
                 from_y = *end_y;
-                let mut m = mark(Arc::new(s), left, top, born, dies, "slide");
+                let mut m = mark(Arc::new(s), left, top, born, dies, "fade");
                 m.born = born + (fps * 0.25) as u64 + pace * i as u64;
                 m.from = m.born.min(dies);
                 all.push(m);
@@ -301,7 +304,35 @@ pub fn graphic_marks(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> 
         }
         _ => check(g)?,
     }
+    inside(&mut all, w, h, g.x);
     Ok(all)
+}
+
+/// Corre un elemento completo hasta que quede dentro de la pantalla. Una altura pensada para un
+/// formato puede no alcanzar en otro.
+fn inside(all: &mut [Mark], w: f64, h: f64, x: Option<f64>) {
+    if let Some(x) = x {
+        let left = all.iter().map(|m| m.x + m.sprite.dx).min().unwrap_or(0);
+        let right = all.iter().map(|m| m.x + m.sprite.dx + m.sprite.width as i64).max().unwrap_or(0);
+        let edge = (w * 0.03) as i64;
+        let wide = right - left;
+        // Si es mas ancho que la pantalla util, queda centrado.
+        let to = if wide > w as i64 - edge * 2 { (w as i64 - wide) / 2 } else {
+            ((x * w) as i64 - wide / 2).max(edge).min(w as i64 - edge - wide)
+        };
+        for m in all.iter_mut() {
+            m.x += to - left;
+        }
+    }
+    let edge = (h * 0.03) as i64;
+    // Un sexto de cada imagen es margen transparente o sombra.
+    let top = all.iter().map(|m| m.y + m.sprite.dy + m.sprite.height as i64 / 6).min().unwrap_or(edge);
+    let bottom = all.iter().map(|m| m.y + m.sprite.dy + m.sprite.height as i64 * 5 / 6).max().unwrap_or(edge);
+    let floor = h as i64 - edge;
+    let shift = if top < edge { edge - top } else if bottom > floor { (floor - bottom).max(edge - top) } else { 0 };
+    for m in all.iter_mut() {
+        m.y += shift;
+    }
 }
 
 /// Un grupo de palabras que se ve junto, todavia sin dibujar.
@@ -324,18 +355,37 @@ pub fn bubbles(t: &Theme, c: &Caption, words: &[(String, u64, u64)], fps: f64) -
     let pause = (0.6 * fps) as u64;
     let mut pieces = Vec::new();
     let mut shown: Vec<String> = Vec::new();
+    let mut run = 0;
     for (i, (text, _, to)) in words.iter().enumerate() {
         let bare = text.trim_end_matches(|x: char| x == '.' || x == ',' || x == ';' || x == ':').to_string();
         let show = if c.upper { bare.to_uppercase() } else { bare };
         let rest = words.get(i + 1).map(|n| n.1.saturating_sub(*to)).unwrap_or(0);
-        pieces.push(Piece {
-            width: t.strong.width(&show, size)?.ceil() as u32,
-            stop: rest > pause || text.ends_with('.') || text.ends_with('?') || text.ends_with('!'),
-        });
+        run += 1;
+        // Una coma tambien separa, salvo que deje una palabra sola.
+        let stop = rest > pause || text.ends_with('.') || text.ends_with('?') || text.ends_with('!') || (run > 1 && text.ends_with(','));
+        if stop {
+            run = 0;
+        }
+        pieces.push(Piece { width: t.strong.width(&show, size)?.ceil() as u32, stop });
         shown.push(show);
     }
     let most = c.most_words.unwrap_or(if t.width > t.height { 7 } else { 4 }).max(1);
-    let groups = group(&pieces, (t.width as f64 * 0.84) as u64, most, (size * 0.3) as u32);
+    let spread = |pieces: &[Piece]| group(pieces, (t.width as f64 * 0.84) as u64, most, (size * 0.3) as u32);
+    let mut groups = spread(&pieces);
+    // Si una frase termina con una palabra sola, el grupo anterior le cede una.
+    let mut lonely = Vec::new();
+    for pair in groups.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if b.end - b.first == 1 && a.end - a.first > 2 && !pieces[a.end as usize - 1].stop {
+            lonely.push(a.end as usize - 2);
+        }
+    }
+    if !lonely.is_empty() {
+        for i in lonely.iter() {
+            pieces[*i].stop = true;
+        }
+        groups = spread(&pieces);
+    }
     let mut all = Vec::new();
     for (n, g) in groups.iter().enumerate() {
         let (first, end) = (g.first as usize, g.end as usize);

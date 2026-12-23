@@ -17,6 +17,7 @@ pub const COMMANDS: &str = "claqueta: editor de video para agentes
   claqueta pauses CARPETA [--min 0.5] [--keep 0.2]   silencios del video y ediciones para quitarlos
   claqueta apply CARPETA EDICIONES.json              o - para leer de la entrada
   claqueta undo CARPETA
+  claqueta copy CARPETA NUEVA [--size 1920x1080]    otro proyecto con las mismas ediciones, para ajustarlo aparte
   claqueta frame CARPETA SEGUNDOS IMAGEN.png [--size 1920x1080]
   claqueta sheet CARPETA HOJA.jpg [--media MATERIAL] [--from 0] [--to 60] [--count 24]
   claqueta check CARPETA [VIDEO.mp4]                 problemas del proyecto y del video producido

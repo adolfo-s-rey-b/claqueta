@@ -54,7 +54,7 @@ los cortes de una misma toma. No pongas un efecto en cada corte: lo normal es `c
 **Apoyos.** Una foto entra con la palabra que ilustra y dura de 2 a 4 segundos. Si importa la cara, ponla en recuadro (`width` 0.8); si
 importa la foto, a pantalla completa con un `zoom_to` de 1.08.
 
-**Textos.** Uno a la vez y nunca sobre la cara. Cifras con `number`, enumeraciones con `list`, presentación con `name`. Resalta una o
+**Textos.** Uno a la vez y nunca sobre la cara. En horizontal, ponlos al lado libre con `x`. Cifras con `number`, enumeraciones con `list`, presentación con `name`. Resalta una o
 dos palabras por título. Deja cada texto el tiempo de leerlo dos veces.
 
 **Subtítulos.** Siempre en vertical, porque mucha gente mira sin sonido. En horizontal, solo si los piden.
@@ -63,7 +63,8 @@ dos palabras por título. Deja cada texto el tiempo de leerlo dos veces.
 
 **Sonido.** La voz manda. La música va suave y baja sola al hablar. Usa `clean` si se oye un ruido parejo.
 
-**Color.** Corrige poco: 0.1 a 0.3. Iguala las tomas de una misma escena con `like`. La piel debe verse natural.
+**Color.** Corrige poco: 0.1 a 0.3. Iguala con `like` solo tomas con el mismo fondo: compara todo el cuadro, así que con
+otra pared cambia la piel. Mira la cara antes y después, y quita la corrección si no se ve natural.
 
 ## Formatos
 
@@ -74,7 +75,7 @@ dos palabras por título. Deja cada texto el tiempo de leerlo dos veces.
 | LinkedIn | 1080x1350 o 1920x1080 | 30 a 90 s |
 
 `--size` saca otro formato del mismo proyecto. Mira la hoja de ese formato antes de producirlo: cambian el encuadre y el sitio de los textos.
-Si quedan mal, copia el proyecto y ajusta la copia.
+Si quedan mal, haz `claqueta copy PROYECTO OTRO --size ...` y ajusta la copia, sin importar ni transcribir de nuevo.
 
 ## Ajustes
 
@@ -86,4 +87,5 @@ Cuando pidan un cambio, busca el momento con `show` y `transcript`, cambia solo 
 - `remove` e `insert` corren todo lo que sigue. En una lista propia, corta del final al principio.
 - `set` sin `track` cambia la imagen principal. Para un texto o un apoyo, di su pista.
 - `length` es la duración, no el final.
+- Escribe las ediciones en un archivo y pásalo a `apply`. Es más seguro que meter el JSON en la orden, y queda como registro.
 - Transcribir y producir tardan. Dale a la orden un límite de tiempo amplio, o déjala en segundo plano.

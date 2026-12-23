@@ -38,6 +38,36 @@ pub fn create(dir: &str, fps_num: u64, fps_den: u64, width: u64, height: u64) ->
     Ok(project)
 }
 
+/// Un proyecto aparte con las mismas ediciones, en otro tamano. Aprovecha lo ya importado y transcrito.
+pub fn copy(dir: &str, to: &str, width: u64, height: u64) -> Result<Project, String> {
+    let old = load(dir)?;
+    if fs::metadata(&file(to)).is_ok() {
+        return Err(format!("Ya hay un proyecto en {to}."));
+    }
+    let fresh = Project { revision: 0, width, height, ..old };
+    fresh.check()?;
+    for folder in ["voz", "cache"] {
+        let (from, into) = (format!("{dir}/.claqueta/{folder}"), format!("{to}/.claqueta/{folder}"));
+        let Ok(list) = fs::read_dir(&from) else { continue };
+        fs::create_dir_all(&into).map_err(|e| format!("No puedo escribir en {to}: {e}"))?;
+        for entry in list {
+            let path = entry.map_err(|e| format!("{from}: {e}"))?.path();
+            let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
+            // De la cache sirven las copias de trabajo y lo medido, no los tramos ya producidos.
+            if folder == "cache" && !["m-", "w-", "v-", "c-", "l-"].iter().any(|k| name.starts_with(k)) {
+                continue;
+            }
+            let (source, target) = (format!("{from}/{name}"), format!("{into}/{name}"));
+            // La cache nunca se edita, asi que un enlace evita duplicarla. La transcripcion si se corrige a mano.
+            if folder == "voz" || fs::hard_link(&source, &target).is_err() {
+                fs::copy(&source, &target).map_err(|e| format!("No puedo copiar {source}: {e}"))?;
+            }
+        }
+    }
+    write(to, &fresh)?;
+    Ok(fresh)
+}
+
 pub fn load(dir: &str) -> Result<Project, String> {
     read(&file(dir))
 }

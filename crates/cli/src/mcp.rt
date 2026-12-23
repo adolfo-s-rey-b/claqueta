@@ -164,7 +164,8 @@ fn tools() -> Vec<Json> {
     vec![
         tool("open", "Abrir", "Abre un proyecto, o lo crea si no existe, e importa archivos. Devuelve el material y los clips.", false,
             json!({"files": list("Videos, fotos y sonidos, con ruta completa"), "size": text("Solo al crear. 1080x1920 si no se indica"),
-                "fps": text("Solo al crear. 30 si no se indica")}), &[]),
+                "fps": text("Solo al crear. 30 si no se indica"),
+                "copy_from": text("Solo al crear: otro proyecto, para partir de sus ediciones en otro tamano")}), &[]),
         tool("transcribe", "Transcribir", "Escribe lo que se dice en el material. Tarda mas o menos lo que dura la grabacion.", false,
             json!({"media": list("Nombres del material. Sin ellos, todo lo que tenga imagen y voz"), "model": text("turbo o small"),
                 "language": text("es si no se indica")}), &[]),
@@ -227,13 +228,17 @@ fn call(name: &str, args: &Json) -> Result<Vec<Json>, String> {
     match name {
         "open" => {
             let exists = std::fs::metadata(format!("{folder}/claqueta.json")).is_ok();
-            if exists && (args.field("size").is_some() || args.field("fps").is_some()) {
-                return Err("El proyecto ya existe: size y fps solo sirven al crearlo.".to_string());
+            if exists && ["size", "fps", "copy_from"].iter().any(|k| args.field(k).is_some()) {
+                return Err("El proyecto ya existe: size, fps y copy_from solo sirven al crearlo.".to_string());
             }
             if !exists {
-                line = start("new");
+                if args.field("copy_from").is_some() {
+                    line = vec!["copy".to_string(), path(args, "copy_from")?, folder.clone()];
+                } else {
+                    line = start("new");
+                    option(&mut line, args, "fps")?;
+                }
                 option(&mut line, args, "size")?;
-                option(&mut line, args, "fps")?;
                 run(line, None)?;
             }
             let files = names(args, "files")?;

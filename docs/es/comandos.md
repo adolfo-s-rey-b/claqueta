@@ -44,7 +44,8 @@ Los clips aceptan, igual que `set`:
 
 - `speed`: de 0.1 a 20. No se puede cambiar después con `set`.
 - `fit`: `fill` llena el cuadro y recorta; `fit` muestra todo con bordes.
-- `focus_x` y `focus_y`: qué parte conservar al recortar, de 0 a 1.
+- `focus_x` y `focus_y`: qué punto del original queda en el centro del recorte, de 0 a 1. Si la cara está en 0.4, `focus_x` 0.4 la centra y uno
+  mayor la deja a la izquierda, con espacio libre a la derecha.
 - `zoom` y `zoom_to`: acercamiento al empezar y al terminar, de 1 a 4. Solo `zoom` lo deja quieto.
 - `volume_db`: de -60 a 20.
 - `transition`: `cut`, `fade`, `slide`, `zoom` o `flash`, desde el clip anterior. `transition_seconds` es 0.4 si no se indica.
@@ -66,7 +67,7 @@ En todos, 0 no cambia nada:
 
 - `exposure`: luz, de -3 a 3. Uno más es el doble de luz.
 - `contrast`, `saturation` y `warmth`: de -1 a 1. `warmth` positivo es más cálido.
-- `like`: acerca el color y la luz a los de otro material, por su nombre. Sirve para tomas de la misma escena.
+- `like`: acerca el color y la luz a los de otro material, por su nombre. Compara el cuadro entero, así que solo sirve entre tomas con el mismo fondo.
 - `lut`: una tabla de color `.cube`. La ruta se cuenta desde la carpeta del proyecto. `none` la quita, igual que en `like`.
 
 ## Revisar
@@ -107,7 +108,7 @@ Una foto dura 3 segundos o lo que diga `length`. Sirven JPG, PNG, WebP y SVG. Co
 | `number` | `start_value`, `end_value`, `decimals`, `prefix`, `suffix` y `text` como leyenda |
 | `list` | `text` como título e `items`, que entran uno por uno |
 
-Todos aceptan `y` (altura del centro), `size` (1 es normal) y `enter` (`pop`, `fade`, `slide`, `none`).
+Todos aceptan `x` y `y` (el centro, de 0 a 1), `size` (1 es normal) y `enter` (`pop`, `fade`, `slide`, `none`).
 
 `captions` acepta `style` (`word` colorea la palabra que suena, `box` la encierra, `plain` no resalta), `y`, `size`, `upper` y
 `most_words`. Necesita el material transcrito.
@@ -126,6 +127,10 @@ El logo se importa como una foto y se pone con `overlay`.
 ## Varios formatos
 
 `frame` y `render` aceptan `--size`. Con `--size 1920x1080` el mismo proyecto sale horizontal, sin cambiarlo.
+Los textos que no alcancen a caber donde se pidieron se corren hasta quedar dentro.
+
+Si ese formato necesita ajustes propios, `claqueta copy video video-horizontal --size 1920x1080` crea otro proyecto con las mismas ediciones. No
+hay que importar ni transcribir de nuevo.
 
 ## Editar por lo que se dice
 
