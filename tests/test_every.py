@@ -166,8 +166,8 @@ class Every(Base):
         for g in (fit, blur): self.assertTrue(near(g[32][18], (200, 50, 50)) and near(g[32][0], (50, 200, 50), 40), g[32][0])
 
     def test_scroll_and_zoom(self):
-        ff("-f", "lavfi", "-i", "gradients=s=360x2560:c0=black:c1=white:x0=0:y0=0:x1=0:y1=2560", "-frames:v", 1, self.dir / "larga.png")
-        ff("-f", "lavfi", "-i", "gradients=s=256x64:c0=black:c1=white:x0=0:y0=0:x1=256:y1=0,scale=2560:640", "-frames:v", 1, self.dir / "ancha.png")
+        ff("-f", "lavfi", "-i", "color=s=360x2560,format=gray,geq=lum='Y*255/2560'", "-frames:v", 1, self.dir / "larga.png")
+        ff("-f", "lavfi", "-i", "color=s=2560x640,format=gray,geq=lum='X*255/2560'", "-frames:v", 1, self.dir / "ancha.png")
         self.start(self.dir / "larga.png", self.dir / "ancha.png")
         edit(self.p, dict(op="append", media="larga", length=2, focus_y=0, focus_y_to=1), dict(op="append", media="ancha", length=2, focus_x=1, focus_x_to=0),
              dict(op="append", media="larga", length=1, zoom=2, zoom_to=1))
