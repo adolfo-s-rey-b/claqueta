@@ -351,7 +351,12 @@ pub fn layout(dir: &str, p: &Project, spoken: &[Spoken]) -> Result<Vec<Placed>, 
         one
     };
     for (g, born, dies, from, to) in plan.graphics.iter() {
-        let marks = claqueta_draw::graphic_marks(&plan.theme, g, *born, *dies, plan.fps)?;
+        let mut marks = claqueta_draw::graphic_marks(&plan.theme, g, *born, *dies, plan.fps)?;
+        // Lo que cae por toda la pantalla y lo que se borra al agrandarse salen de ella a proposito.
+        marks.retain(|m| m.drift == (0, 0) && m.enter != "echo");
+        if marks.is_empty() {
+            continue;
+        }
         let start: String = if g.text.is_empty() { g.items.join(", ") } else { g.text.clone() }.chars().take(30).collect();
         let letters = g.text.chars().count() + g.detail.chars().count() + g.items.iter().map(|i| i.chars().count()).sum::<usize>();
         all.push(around(format!("{} \"{start}\"", g.kind), false, *from, *to, letters as u64, &marks));

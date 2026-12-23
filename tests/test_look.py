@@ -208,7 +208,7 @@ class Look(unittest.TestCase):
         self.words("a"); self.assertIn("transcri", run("render", self.p, self.dir / "x.mp4", ok=False)["error"])
         (self.p / ".claqueta/voz/a.json").unlink()
         self.assertIn("transcribe", run("render", self.p, self.dir / "x.mp4", ok=False)["error"])
-        edit(self.p, dict(op="captions", style="none"), dict(op="graphic", kind="title", text="hola 😀", at=0, length=1))
+        edit(self.p, dict(op="captions", style="none"), dict(op="graphic", kind="title", text="hola \ue123", at=0, length=1))
         self.assertIn("fuente", run("frame", self.p, 0.5, self.dir / "x.png", ok=False)["error"])
 
     def test_references(self):

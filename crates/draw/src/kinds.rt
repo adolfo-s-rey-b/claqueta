@@ -370,19 +370,20 @@ fn pace(letters: usize, usual: f64, born: u64, dies: u64, fps: f64) -> f64 {
     (usual * 30.0 / fps).max(letters as f64 / ((dies - born) as f64 * 0.6).max(1.0))
 }
 
-/// Varias lineas centradas sobre una placa de color. Si se escribe, la placa va aparte.
-fn plate(f: &Face, lines: &[String], size: f64, back: &str, ink: &str, center: (f64, f64), typing: bool,
+/// Varias lineas centradas sobre una placa de color. Si se escribe, la placa va aparte. `air` es el espacio a lo ancho, a
+/// lo alto y el redondeo de las esquinas, frente a la letra.
+fn plate(f: &Face, lines: &[String], size: f64, air: (f64, f64, f64), back: &str, ink: &str, center: (f64, f64), typing: bool,
     enter: &'static str, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String>
 {
     let mut wide = 0.0f64;
     for line in lines.iter() {
         wide = wide.max(f.width(line, size)?);
     }
-    let wide = wide + size * 0.9;
-    let high = size * 1.25 * lines.len() as f64 + size * 0.5;
+    let wide = wide + size * air.0;
+    let high = size * 1.25 * lines.len() as f64 + size * air.1;
     let (x, y) = (-wide / 2.0, -high / 2.0);
-    let rect = format!("<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{wide:.1}\" height=\"{high:.1}\" rx=\"{:.1}\" fill=\"{back}\"/>", size * 0.32);
-    let base = |i: usize| y + size * 0.25 + size * 1.25 * i as f64 + size * 0.98;
+    let rect = format!("<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{wide:.1}\" height=\"{high:.1}\" rx=\"{:.1}\" fill=\"{back}\"/>", size * air.2);
+    let base = |i: usize| y + size * air.1 / 2.0 + size * 1.25 * i as f64 + size * 0.98;
     if !typing {
         let mut body = rect;
         for (i, line) in lines.iter().enumerate() {
@@ -409,7 +410,7 @@ fn note(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> Result<Vec<Ma
     let (w, h) = (t.width as f64, t.height as f64);
     let size = 50.0 * t.unit * g.size;
     let lines: Vec<String> = wrap(&t.strong, &g.text, size, w * 0.78)?.iter().map(|l| joined(l)).collect();
-    plate(&t.strong, &lines, size, &t.color(&g.color, &t.accent), &t.color(&g.text_color, &t.ink), (w / 2.0, g.y.unwrap_or(0.14) * h),
+    plate(&t.strong, &lines, size, (1.2, 0.6, 0.4), &t.color(&g.color, &t.accent), &t.color(&g.text_color, &t.ink), (w / 2.0, g.y.unwrap_or(0.14) * h),
         g.enter == "type", entrance(&g.enter, "pop"), born, dies, fps)
 }
 
@@ -809,7 +810,7 @@ pub fn caption_marks(t: &Theme, c: &Caption, g: &Bubble, fps: f64) -> Result<Vec
     let (plain, loud) = (t.color(&c.text_color, &t.text), t.color(&c.color, &t.accent));
     if c.style == "label" {
         let words: Vec<&str> = g.words.iter().map(|w| w.0.as_str()).collect();
-        let mut all = plate(&t.soft, &[words.join(" ")], size, &loud, &t.color(&c.text_color, &t.ink), (t.width as f64 / 2.0, y), true, "none",
+        let mut all = plate(&t.soft, &[words.join(" ")], size, (0.9, 0.5, 0.32), &loud, &t.color(&c.text_color, &t.ink), (t.width as f64 / 2.0, y), true, "none",
             g.born, g.dies, fps)?;
         for m in all.iter_mut() {
             m.leave = "none";
