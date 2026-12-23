@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use inl, inr, length, refl, ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.claqueta_captions.crate.needs use group-returns-clause-tiles-goal
+from Rattle.claqueta_captions.specs.Laws use fits_push, tiles_push, tiles_to
+
+pub ruleset default_tactic = (auto, fits_push, tiles_push)
+
+pub group-returns-clause-tiles {𝓁} : group-returns-clause-tiles-goal {𝓁}
+group-returns-clause-tiles known =
+  let last : known.loop-word.at ≡ length known.args.words.now = grind in
+  elim known.if-first-at.branch [
+    inl way ↦ tiles_to 0 known.loop-word.at _ known.if-first-at.done
+        (grind (tiles_push 0 known.loop-word.first known.loop-word.done
+          (record { first = known.loop-word.first; end = known.loop-word.at; width = known.loop-word.width })
+          known.loop-word.invariant.2 refl omega)) last
+  | inr way ↦ tiles_to 0 known.loop-word.first _ known.if-first-at.done grind (grind (last)) ]

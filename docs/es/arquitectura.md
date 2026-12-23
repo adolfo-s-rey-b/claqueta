@@ -17,8 +17,12 @@ Lo que abre programas o archivos queda en un módulo pequeño, porque no se pued
 | `crates/render` | Importar, producir tramos, mezclar audio y unir | Listo |
 | `crates/script` | Pausas y comparación con el guion | Listo |
 | `crates/speech` | Transcribir con whisper.cpp, ubicar palabras y proponer tomas | Listo |
+| `crates/anim` | Avance, frenado e interpolación exactos | Listo |
+| `crates/captions` | Repartir palabras en grupos que caben | Listo |
+| `crates/raster` | Mezclar y escalar filas de píxeles | Listo |
+| `crates/draw` | Textos, datos y subtítulos sobre el video | Listo |
 | `crates/cli` | Comandos que responden en JSON | Listo |
-| `captions`, `anim`, `raster`, `mcp` | Ver el [alcance](../decisions/0001-alcance.md) | Pendientes |
+| `mcp` | Ver el [alcance](../decisions/0001-alcance.md) | Pendientes |
 
 ## De los originales al video
 
@@ -31,6 +35,16 @@ Lo que abre programas o archivos queda en un módulo pequeño, porque no se pued
 5. **Unir.** Los tramos se juntan sin volver a comprimir y se agrega el sonido.
 
 La caché reconoce un original por su ruta, tamaño y fecha, no por su contenido completo.
+
+## Los textos
+
+Cada palabra o tarjeta se dibuja una sola vez, como contorno en SVG, y después solo se mueve, se escala o se desvanece. Rattle pinta la
+franja de pantalla que tiene textos y se la pasa a FFmpeg cuadro por cuadro. Si un cuadro es igual al anterior, no se vuelve a pintar.
+
+Los subtítulos no se guardan en el proyecto. Se calculan al producir el video, a partir de las palabras que quedaron en él, así que
+cualquier corte los mueve con la voz.
+
+Todas las medidas son relativas al tamaño del video. Por eso el mismo proyecto sale vertical, horizontal o cuadrado.
 
 ## De la voz al texto
 

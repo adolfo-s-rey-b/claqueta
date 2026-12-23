@@ -2,7 +2,7 @@
 
 //! La unica puerta hacia otros programas. Las rutas viajan como argumentos y nunca pasan por una shell.
 
-use rattle_process::{Cancel, Command, Exit, Stream};
+use rattle_process::{Cancel, Command, Exit, Input, Mode, Stream};
 
 const HOUR_MS: u64 = 3600000;
 
@@ -42,6 +42,34 @@ pub fn run(program: &str, args: &[String]) -> Result<Vec<u8>, String> {
         })?;
     match exit {
         Exit::Code(0) => Ok(out),
+        other => Err(format!("{program} fallo ({other:?}): {}", tail(&log))),
+    }
+}
+
+/// Ejecuta un programa y le entrega por su entrada los datos que de `next`, hasta que de None.
+pub fn feed(program: &str, args: &[String], mut next: impl FnMut() -> Option<Vec<u8>>) -> Result<(), String> {
+    let path = find(program)?;
+    let mut log: Vec<u8> = Vec::new();
+    let exit = Command::builder(&path)
+        .args(args.iter().map(|a| a.as_str()))
+        .timeout_ms(12 * HOUR_MS)
+        .interact(
+            Mode::Pipe,
+            &Cancel::new(),
+            |_pid| Ok(()),
+            || Ok(match next() {
+                Some(bytes) => Input::Bytes(bytes),
+                None => Input::Close,
+            }),
+            |_stream, bytes| {
+                if log.len() < 65536 {
+                    log.extend_from_slice(bytes);
+                }
+                Ok(())
+            },
+        )?;
+    match exit {
+        Exit::Code(0) => Ok(()),
         other => Err(format!("{program} fallo ({other:?}): {}", tail(&log))),
     }
 }

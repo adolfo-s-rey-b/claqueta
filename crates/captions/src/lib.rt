@@ -1,0 +1,51 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Reparte las palabras en grupos que caben en pantalla.
+
+/// Una palabra ya medida.
+#[derive(Clone, Copy)]
+pub struct Piece {
+    pub width: u32,
+    /// Despues de esta palabra hay que cambiar de grupo: termina una frase o hay una pausa.
+    pub stop: bool,
+}
+
+/// Las palabras desde `first`, sin incluir `end`, y lo que ocupan con sus espacios.
+#[derive(Clone, Copy)]
+pub struct Group {
+    pub first: u64,
+    pub end: u64,
+    pub width: u64,
+}
+
+/// Llena cada grupo hasta donde quepa. Una palabra mas ancha que `limit` queda sola.
+pub fn group(words: &[Piece], limit: u64, most: u64, space: u32) -> Vec<Group>
+    requires some { (0 < most) × (limit < 1000000) }
+    ensures tiles { specs.Tiles 0 (length words.now) result }
+    ensures fits { specs.Fits limit most result }
+{
+    let mut done = Vec::new();
+    let mut first = 0;
+    let mut at = 0;
+    let mut width = 0;
+    let mut stop = false;
+    for &word in words {
+        let wider = width + space as u64 + word.width as u64;
+        if at == first {
+            width = word.width as u64;
+        } else if stop || wider > limit || at - first >= most {
+            done.push(Group { first, end: at, width });
+            first = at;
+            width = word.width as u64;
+        } else {
+            width = wider;
+        }
+        stop = word.stop;
+        at = at + 1;
+    }
+    if first < at {
+        done.push(Group { first, end: at, width });
+    }
+    done
+}

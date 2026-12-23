@@ -1,11 +1,11 @@
 //! La imagen se hace por tramos. Cada tramo se guarda, asi que un ajuste solo rehace lo que cambio.
 
-use crate::media::video_path;
-use crate::{audio, cache, exists, hash, make};
+use crate::{audio, cache, exists, hash, layers, make, make_with, own};
+use claqueta_draw::{Brand, Bubble, Graphic, Theme};
 use claqueta_plan::{Piece, pieces};
-use claqueta_store::{Item, Project};
-use claqueta_sys::words;
-use claqueta_timeline::{Clip, source_frame};
+use claqueta_store::Project;
+use claqueta_sys::{feed, words};
+use claqueta_timeline::Clip;
 use rattle_json::Serde;
 use std::sync::Mutex;
 
@@ -26,7 +26,7 @@ pub struct Summary {
     pub pieces_made: u64,
 }
 
-fn even(x: u64) -> u64 {
+pub fn even(x: u64) -> u64 {
     if x < 2 { 2 } else { x / 2 * 2 }
 }
 
@@ -37,71 +37,84 @@ fn size(p: &Project, quality: Quality) -> (u64, u64) {
     }
 }
 
-/// El clip que se ve en un cuadro: el de la pista mas alta.
-fn top(tracks: &[Vec<Clip>], at: u64) -> Option<Clip> {
-    for track in tracks.iter().rev() {
-        for c in track.iter() {
-            if c.start <= at && at < c.start + c.len {
-                return Some(*c);
+/// Una palabra dicha en el video, con su primer y ultimo cuadro.
+pub type Spoken = (String, u64, u64);
+
+/// Lo que se escribe sobre el video, medido para un tamano.
+pub struct Plan {
+    pub theme: Theme,
+    pub fps: f64,
+    /// Elemento, cuando nace, cuando muere y entre que cuadros quedo visible.
+    pub graphics: Vec<(Graphic, u64, u64, u64, u64)>,
+    pub bubbles: Vec<Bubble>,
+    brand: String,
+}
+
+impl Plan {
+    fn new(dir: &str, p: &Project, spoken: &[Spoken], width: u64, height: u64) -> Result<Plan, String> {
+        let path = format!("{dir}/brand.json");
+        let text = if exists(&path) { std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))? } else { "{}".to_string() };
+        let brand: Brand = rattle_json::from_str(&text).map_err(|e| format!("{path} no se entiende: {e}"))?;
+        let theme = Theme::new(brand, dir, width, height)?;
+        let fps = p.fps_num as f64 / p.fps_den as f64;
+        let mut graphics = Vec::new();
+        for track in p.graphics.iter() {
+            let clips = track.to_clips();
+            for (i, c) in clips.iter().enumerate() {
+                // Los trozos seguidos de un elemento cortado mueren juntos.
+                let mut dies = c.start + c.len;
+                for n in clips[i + 1..].iter() {
+                    if n.item == c.item && n.start == dies {
+                        dies = n.start + n.len;
+                    }
+                }
+                let born = c.start.saturating_sub(c.skip);
+                graphics.push((p.texts[c.item as usize].clone(), born, dies, c.start, c.start + c.len));
             }
         }
+        let bubbles = match &p.captions {
+            Some(c) => claqueta_draw::bubbles(&theme, c, spoken, fps)?,
+            None => Vec::new(),
+        };
+        Ok(Plan { theme, fps, graphics, bubbles, brand: text })
     }
-    None
-}
 
-fn framing(item: &Item, width: u64, height: u64) -> String {
-    if item.fit == "fit" {
-        return format!("scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{height}:-1:-1");
+    /// Resume los textos de un tramo, con tiempos relativos, para saber si ya esta hecho.
+    fn key(&self, p: &Project, from: u64, to: u64) -> Result<String, String> {
+        let mut out = String::new();
+        let when = |t: u64| t as i64 - from as i64;
+        for (g, born, dies, start, end) in self.graphics.iter() {
+            if *start < to && from < *end {
+                let g = rattle_json::to_string(g).map_err(|e| e.to_string())?;
+                out.push_str(&format!("g {g} {} {} {} {}\n", when(*born), when(*dies), when(*start), when(*end)));
+            }
+        }
+        for b in self.bubbles.iter() {
+            if b.born < to && from < b.dies {
+                out.push_str(&format!("c {} {} {}", when(b.born), when(b.dies), b.width));
+                for (w, _, at) in b.words.iter() {
+                    out.push_str(&format!(" {w}@{}", when(*at)));
+                }
+                out.push('\n');
+            }
+        }
+        if !self.bubbles.is_empty() {
+            out.push_str(&rattle_json::to_string(&p.captions).map_err(|e| e.to_string())?);
+        }
+        if p.progress_bar {
+            out.push_str(&format!("p {} {}", when(0), p.total()));
+        }
+        if out.is_empty() { Ok(out) } else { Ok(format!("textos v1 {} {out}", self.brand)) }
     }
-    format!(
-        "scale={width}:{height}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={width}:{height}:x='clip({:.4}*iw-ow/2,0,iw-ow)':y='clip({:.4}*ih-oh/2,0,ih-oh)'",
-        item.focus_x, item.focus_y
-    )
-}
-
-/// Entradas y filtros de FFmpeg que producen `len` cuadros desde `at`.
-fn source(dir: &str, p: &Project, clip: Option<Clip>, at: u64, width: u64, height: u64) -> Result<Vec<String>, String> {
-    let rate = format!("{}/{}", p.fps_num, p.fps_den);
-    let Some(c) = clip else {
-        let mut args = words("-f lavfi -i");
-        args.push(format!("color=c=black:s={width}x{height}:r={rate}"));
-        args.extend(words("-vf format=yuv420p"));
-        return Ok(args);
-    };
-    let item = &p.items[c.item as usize];
-    let media = p.find(&item.media)?;
-    let first = source_frame(&c, at);
-    let mut args = Vec::new();
-    if first > 0 {
-        // Medio cuadro antes, para que el redondeo nunca salte al siguiente.
-        args.push("-ss".to_string());
-        args.push(format!("{:.6}", (first as f64 - 0.5) * p.fps_den as f64 / p.fps_num as f64));
-    }
-    args.push("-i".to_string());
-    args.push(video_path(dir, &media.key));
-    let mut filter = String::new();
-    if c.num == c.den {
-        filter.push_str(&format!("setpts=N/({rate})/TB"));
-    } else {
-        // El cuadro `n` muestra el original floor((usado + n) * num / den).
-        let used = c.skip + (at - c.start);
-        filter.push_str(&format!(
-            "settb=1/1000000,setpts=(({}+N)*{}/{}-{used})/({rate})/TB,fps={rate}:start_time=0:round=up",
-            first - c.origin, c.den, c.num
-        ));
-    }
-    filter.push_str(&format!(",{},setsar=1,tpad=stop=-1:stop_mode=clone,format=yuv420p", framing(item, width, height)));
-    args.push("-vf".to_string());
-    args.push(filter);
-    Ok(args)
 }
 
 struct Task {
     name: String,
-    args: Vec<String>,
+    from: u64,
+    to: u64,
 }
 
-pub fn render(dir: &str, p: &Project, out: &str, quality: Quality) -> Result<Summary, String> {
+pub fn render(dir: &str, p: &Project, spoken: &[Spoken], out: &str, quality: Quality) -> Result<Summary, String> {
     let total = p.total();
     if total == 0 {
         return Err("El proyecto esta vacio. Agrega material con apply.".to_string());
@@ -110,38 +123,29 @@ pub fn render(dir: &str, p: &Project, out: &str, quality: Quality) -> Result<Sum
     let folder = cache(dir)?;
     let (width, height) = size(p, quality);
     let tracks: Vec<Vec<Clip>> = p.video.iter().map(|t| t.to_clips()).collect();
-    let mut edges = Vec::new();
-    for track in tracks.iter() {
-        for c in track.iter() {
-            edges.push(c.start);
-            edges.push(c.start + c.len);
-        }
+    let plan = Plan::new(dir, p, spoken, width, height)?;
+    let mut edges = layers::edges(p, &tracks);
+    for (_, _, _, start, end) in plan.graphics.iter() {
+        edges.push(*start);
+        edges.push(*end);
     }
     let list: Vec<Piece> = pieces(&edges, total);
     let mut names = Vec::new();
     let mut tasks: Vec<Task> = Vec::new();
     for piece in list.iter() {
-        let mut args = words("-v error -nostdin -y");
-        args.extend(source(dir, p, top(&tracks, piece.start), piece.start, width, height)?);
-        args.push("-frames:v".to_string());
-        args.push(format!("{}", piece.end - piece.start));
-        args.extend(words(match quality {
-            Quality::Final => "-an -threads 4 -c:v libx264 -preset medium -crf 18 -profile:v high",
-            Quality::Draft => "-an -threads 4 -c:v libx264 -preset ultrafast -crf 28",
-        }));
-        args.extend(words("-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"));
-        args.push("-video_track_timescale".to_string());
-        args.push(format!("{}", if p.fps_num < 1000 { p.fps_num * 1000 } else { p.fps_num }));
-        let name = format!("t-{}.mp4", hash(&args.join("\n")));
+        let picture = layers::recipe(dir, p, &tracks, piece.start, width, height, None, false)?;
+        let key = format!("v2 {}\n{}\n{}\n{}", picture.args.join("\n"), piece.end - piece.start, encoder(p, quality).join(" "),
+            plan.key(p, piece.start, piece.end)?);
+        let name = format!("t-{}.mp4", hash(&key));
         if !exists(&format!("{folder}/{name}")) && !tasks.iter().any(|t| t.name == name) {
-            tasks.push(Task { name: name.clone(), args });
+            tasks.push(Task { name: name.clone(), from: piece.start, to: piece.end });
         }
         names.push(name);
     }
     let made = tasks.len() as u64;
-    work(&folder, tasks)?;
+    work(tasks, |task| shoot(dir, p, &plan, &tracks, task, &format!("{folder}/{}", task.name), quality))?;
 
-    let tag = hash(out);
+    let tag = own();
     let index = format!("{folder}/lista-{tag}.txt");
     let mut text = String::new();
     for name in names.iter() {
@@ -172,8 +176,42 @@ pub fn render(dir: &str, p: &Project, out: &str, quality: Quality) -> Result<Sum
     })
 }
 
+fn encoder(p: &Project, quality: Quality) -> Vec<String> {
+    let mut args = words(match quality {
+        Quality::Final => "-an -threads 4 -c:v libx264 -preset medium -crf 18 -profile:v high",
+        Quality::Draft => "-an -threads 4 -c:v libx264 -preset ultrafast -crf 28",
+    });
+    args.extend(words("-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -video_track_timescale"));
+    args.push(format!("{}", if p.fps_num < 1000 { p.fps_num * 1000 } else { p.fps_num }));
+    args
+}
+
+/// Produce un tramo. Los textos se pintan aqui y viajan a FFmpeg cuadro por cuadro.
+fn shoot(dir: &str, p: &Project, plan: &Plan, tracks: &[Vec<Clip>], task: &Task, out: &str, quality: Quality) -> Result<(), String> {
+    let mut painter = layers::painter(plan, p, task.from, task.to)?;
+    let recipe = layers::recipe(dir, p, tracks, task.from, plan.theme.width, plan.theme.height, painter.as_ref().map(|x| x.area), !out.ends_with(".mp4"))?;
+    let mut args = words("-v error -y");
+    args.extend(recipe.args);
+    args.push("-frames:v".to_string());
+    args.push(format!("{}", task.to - task.from));
+    if !out.ends_with(".mp4") {
+        args.extend(words("-update 1"));
+    } else {
+        args.extend(encoder(p, quality));
+    }
+    let mut at = task.from;
+    make_with(out, args, |args| feed("ffmpeg", args, || {
+        let painter = painter.as_mut()?;
+        if at >= task.to {
+            return None;
+        }
+        at += 1;
+        Some(painter.frame(at - 1).to_vec())
+    }))
+}
+
 /// Reparte los tramos entre unos pocos procesos.
-fn work(folder: &str, tasks: Vec<Task>) -> Result<(), String> {
+fn work(tasks: Vec<Task>, action: impl Fn(&Task) -> Result<(), String> + Sync) -> Result<(), String> {
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
     let workers = if cores < 6 { 1 } else { cores / 3 };
     let queue = Mutex::new(tasks);
@@ -187,7 +225,7 @@ fn work(folder: &str, tasks: Vec<Task>) -> Result<(), String> {
                     }
                     let next = queue.lock().unwrap().pop();
                     let Some(task) = next else { return };
-                    if let Err(e) = make(&format!("{folder}/{}", task.name), task.args) {
+                    if let Err(e) = action(&task) {
                         *failure.lock().unwrap() = Some(e);
                     }
                 }
@@ -217,17 +255,15 @@ fn protect(p: &Project, out: &str) -> Result<(), String> {
 }
 
 /// Un cuadro como imagen, para que el agente lo mire.
-pub fn frame(dir: &str, p: &Project, at: u64, out: &str) -> Result<(), String> {
+pub fn frame(dir: &str, p: &Project, spoken: &[Spoken], at: u64, out: &str) -> Result<(), String> {
     if at >= p.total() {
         return Err(format!("El video dura {} s.", p.seconds(p.total())));
     }
     if !out.ends_with(".png") && !out.ends_with(".jpg") {
         return Err("La imagen debe terminar en .png o .jpg.".to_string());
     }
-    let (width, height) = (even(p.width / 2), even(p.height / 2));
+    let plan = Plan::new(dir, p, spoken, even(p.width / 2), even(p.height / 2))?;
     let tracks: Vec<Vec<Clip>> = p.video.iter().map(|t| t.to_clips()).collect();
-    let mut args = words("-v error -nostdin -y");
-    args.extend(source(dir, p, top(&tracks, at), at, width, height)?);
-    args.extend(words("-frames:v 1 -update 1"));
-    make(out, args)
+    let task = Task { name: String::new(), from: at, to: at + 1 };
+    shoot(dir, p, &plan, &tracks, &task, out, Quality::Draft)
 }

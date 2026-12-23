@@ -1,0 +1,4 @@
+src/lib.rt	t * WHOLE / len	t * WHOLE / (len + 1)
+src/lib.rt	let left = WHOLE - p;	let left = p;
+src/lib.rt	a - (a - b) * p / WHOLE	a + (a - b) * p / WHOLE
+specs/Lib.antt	cond (leb len t || ltb 1000000 t) 4096	cond (leb len t || ltb 1000000 t) 4095

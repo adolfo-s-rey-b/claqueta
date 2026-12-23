@@ -2,7 +2,7 @@
 
 //! claqueta: cada orden responde con un solo JSON.
 
-use claqueta_render::{Quality, frame, import, render};
+use claqueta_render::{Quality, Spoken, frame, import, render};
 use claqueta_speech::{Phrase, Repeat, Transcript, Word, compare, fillers, phrases, repeats, silences, spoken, transcribe};
 use claqueta_store::{Edit, Project, apply, create, load, save, undo};
 use rattle_json::{Json, json, to_value};
@@ -17,19 +17,29 @@ const HELP: &str = "claqueta: editor de video para agentes
   claqueta transcript CARPETA [MATERIAL] [--words]   sin MATERIAL: lo que se oye en el video editado
   claqueta script CARPETA GUION.txt                  tomas de cada frase, faltantes y ediciones propuestas
   claqueta pauses CARPETA [--min 0.5] [--keep 0.2]   silencios del video y ediciones para quitarlos
-  claqueta frame CARPETA SEGUNDOS IMAGEN.png
-  claqueta render CARPETA SALIDA.mp4 [--draft]
+  claqueta frame CARPETA SEGUNDOS IMAGEN.png [--size 1920x1080]
+  claqueta render CARPETA SALIDA.mp4 [--draft] [--size 1920x1080]
   claqueta undo CARPETA
 
-Ediciones: una lista JSON. Los tiempos van en segundos.
+--size en frame y render saca otro formato del mismo proyecto, sin cambiarlo.
+
+Ediciones: una lista JSON. Los tiempos van en segundos; posiciones y anchos, de 0 a 1.
   {\"op\":\"append\",\"media\":\"toma-1\",\"from\":2.5,\"to\":9}      agrega al final
   {\"op\":\"insert\",\"at\":4,\"media\":\"toma-2\"}              mete en medio y corre lo demas
-  {\"op\":\"overlay\",\"at\":3,\"media\":\"foto\",\"from\":0,\"to\":2}  tapa la imagen; la voz sigue
+  {\"op\":\"overlay\",\"at\":3,\"media\":\"foto\",\"length\":2}     tapa la imagen; la voz sigue
+     con width (y x, y, radius) es un recuadro; enter: none, fade o slide
   {\"op\":\"sound\",\"at\":0,\"media\":\"musica\",\"volume_db\":-18}  suena debajo
+  {\"op\":\"graphic\",\"at\":1,\"length\":3,\"kind\":\"title\",\"text\":\"Tres *ideas*\"}
+     title, note: text   name: text, detail   list: text, items
+     number: start_value, end_value, decimals, prefix, suffix, text   todos: y, size, enter
+  {\"op\":\"captions\",\"style\":\"word\"}                    word, box, plain o none; y, size, upper, most_words
+  {\"op\":\"progress\",\"show\":true}                       barra de avance
   {\"op\":\"remove\",\"from\":5,\"to\":6.2}                  quita y cierra el hueco
   {\"op\":\"split\",\"at\":7}   {\"op\":\"gap\",\"at\":7,\"length\":1}
-  {\"op\":\"set\",\"at\":8,\"fit\":\"fit\",\"focus_x\":0.4,\"volume_db\":-3}
-append, insert, overlay y sound aceptan speed, fit, focus_x, focus_y y volume_db.
+  {\"op\":\"set\",\"at\":8,\"track\":\"video0\",\"zoom\":1.2}      cambia lo que hay en ese momento
+  {\"op\":\"delete\",\"at\":8,\"track\":\"graphics0\"}           lo quita sin mover lo demas
+Los clips aceptan speed, fit, focus_x, focus_y, volume_db, zoom, zoom_to, transition (cut, fade, slide, zoom, flash)
+y transition_seconds.
 ";
 
 struct Args {
@@ -100,10 +110,18 @@ fn seconds(p: &Project, frames: u64) -> f64 {
 fn show(p: &Project) -> Result<Json, String> {
     let mut media = Vec::new();
     for m in p.media.iter() {
-        media.push(to_value(&Shown { id: m.id.clone(), path: m.path.clone(), seconds: seconds(p, m.frames),
-            width: m.width, height: m.height, video: m.has_video, audio: m.has_audio }).map_err(|e| e.to_string())?);
+        media.push(tidy(to_value(&Shown { id: m.id.clone(), path: m.path.clone(), seconds: if m.still { None } else { Some(seconds(p, m.frames)) },
+            width: m.width, height: m.height, video: m.has_video, audio: m.has_audio, photo: m.still }).map_err(|e| e.to_string())?));
     }
     let mut tracks = Vec::new();
+    let mut texts = Vec::new();
+    for (level, track) in p.graphics.iter().enumerate() {
+        for c in track.clips.iter() {
+            let g = &p.texts[c.item as usize];
+            texts.push(to_value(&Label { track: format!("graphics{level}"), kind: g.kind.clone(), text: g.text.clone(),
+                start: seconds(p, c.start), end: seconds(p, c.start + c.len) }).map_err(|e| e.to_string())?);
+        }
+    }
     for (kind, list) in [("video", &p.video), ("audio", &p.audio)] {
         for (level, track) in list.iter().enumerate() {
             for c in track.clips.iter() {
@@ -122,12 +140,18 @@ fn show(p: &Project) -> Result<Json, String> {
         "width": p.width,
         "height": p.height,
         "media": media,
-        "clips": tracks
+        "clips": tracks,
+        "graphics": texts,
+        "captions": tidy(to_value(&p.captions).map_err(|e| e.to_string())?),
+        "progress_bar": p.progress_bar
     }))
 }
 
 #[derive(rattle_json::Serde)]
-struct Shown { id: String, path: String, seconds: f64, width: u64, height: u64, video: bool, audio: bool }
+struct Shown { id: String, path: String, seconds: Option<f64>, width: u64, height: u64, video: bool, audio: bool, photo: bool }
+
+#[derive(rattle_json::Serde)]
+struct Label { track: String, kind: String, text: String, start: f64, end: f64 }
 
 #[derive(rattle_json::Serde)]
 struct Row { track: String, media: String, start: f64, end: f64, from: f64, to: f64 }
@@ -180,6 +204,30 @@ fn transcripts(dir: &str, p: &Project) -> Result<Vec<Transcript>, String> {
         return Err("No hay nada transcrito. Usa primero: claqueta transcribe CARPETA".to_string());
     }
     Ok(all)
+}
+
+/// Lo dicho en el video, en cuadros, si el proyecto lleva subtitulos.
+fn said(dir: &str, p: &Project) -> Result<Vec<Spoken>, String> {
+    if p.captions.is_none() {
+        return Ok(Vec::new());
+    }
+    transcripts(dir, p)?;
+    let at = |s: f64| (s * p.fps_num as f64 / p.fps_den as f64 + 0.5) as u64;
+    let words: Vec<Spoken> = spoken(dir, p)?.iter().map(|w| (w.text.clone(), at(w.from), at(w.to))).collect();
+    if words.is_empty() {
+        return Err("El video lleva subtitulos, pero lo que se oye no esta transcrito. Usa transcribe, o quitalos con captions none.".to_string());
+    }
+    Ok(words)
+}
+
+/// El proyecto con el tamano de --size, solo para esta salida.
+fn resized(dir: &str, size: &Option<String>) -> Result<Project, String> {
+    let mut p = load(dir)?;
+    if let Some(text) = size {
+        (p.width, p.height) = pair(text).ok_or("--size va como 1080x1920.".to_string())?;
+        p.check()?;
+    }
+    Ok(p)
 }
 
 fn run() -> Result<String, String> {
@@ -266,17 +314,17 @@ fn run() -> Result<String, String> {
             done(&p, Silences { silences: cuts.len() as u64, seconds: (total * 100.0 + 0.5).floor() / 100.0, edits })
         }
         ["frame", dir, at, out] => {
-            let p = load(dir)?;
+            let p = resized(dir, &a.size)?;
             let t: f64 = at.parse().map_err(|_| "El momento va en segundos.".to_string())?;
             if !(t >= 0.0 && t < 200000.0) {
                 return Err("El momento va en segundos.".to_string());
             }
-            frame(dir, &p, (t * p.fps_num as f64 / p.fps_den as f64 + 0.5) as u64, out)?;
+            frame(dir, &p, &said(dir, &p)?, (t * p.fps_num as f64 / p.fps_den as f64 + 0.5) as u64, out)?;
             done(&p, out.to_string())
         }
         ["render", dir, out] => {
-            let p = load(dir)?;
-            let summary = render(dir, &p, out, if a.draft { Quality::Draft } else { Quality::Final })?;
+            let p = resized(dir, &a.size)?;
+            let summary = render(dir, &p, &said(dir, &p)?, out, if a.draft { Quality::Draft } else { Quality::Final })?;
             done(&p, summary)
         }
         _ => Err("No entiendo la orden. Escribe: claqueta help".to_string()),

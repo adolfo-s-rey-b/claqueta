@@ -1,11 +1,12 @@
 //! Las operaciones que pide el agente. Un lote se aplica entero o no se aplica.
 
-use crate::{Item, Project, Track};
+use crate::{Item, Place, Project, Track, Transition};
+use claqueta_draw::{Caption, Graphic};
 use claqueta_timeline::{Clip, MAX_FRAMES};
 use rattle_json::Serde;
 
 /// Una operacion. Los tiempos van en segundos y se ajustan al cuadro mas cercano.
-#[derive(Serde, Clone)]
+#[derive(Serde, Clone, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Edit {
     pub op: String,
@@ -21,12 +22,36 @@ pub struct Edit {
     pub focus_x: Option<f64>,
     pub focus_y: Option<f64>,
     pub volume_db: Option<f64>,
+    /// Pista de un clip, como la nombra `show`: video0, audio1, graphics0.
+    pub track: Option<String>,
+    pub zoom: Option<f64>,
+    pub zoom_to: Option<f64>,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub width: Option<f64>,
+    pub radius: Option<f64>,
+    pub enter: Option<String>,
+    pub transition: Option<String>,
+    pub transition_seconds: Option<f64>,
+    pub kind: Option<String>,
+    pub text: Option<String>,
+    pub detail: Option<String>,
+    pub items: Option<Vec<String>>,
+    pub start_value: Option<f64>,
+    pub end_value: Option<f64>,
+    pub decimals: Option<u64>,
+    pub prefix: Option<String>,
+    pub suffix: Option<String>,
+    pub size: Option<f64>,
+    pub style: Option<String>,
+    pub upper: Option<bool>,
+    pub most_words: Option<u64>,
+    pub show: Option<bool>,
 }
 
 impl Edit {
     fn blank(op: &str) -> Edit {
-        Edit { op: op.to_string(), media: None, at: None, from: None, to: None, length: None, speed: None, fit: None,
-            focus_x: None, focus_y: None, volume_db: None }
+        Edit { op: op.to_string(), ..Edit::default() }
     }
 
     pub fn append(media: &str, from: f64, to: f64) -> Edit {
@@ -105,7 +130,15 @@ fn clip(p: &mut Project, e: &Edit, start: u64, notes: &mut Vec<String>) -> Resul
     let id = e.media.clone().ok_or("Falta \"media\".".to_string())?;
     let media = p.find(&id)?.clone();
     let from = if e.from.is_some() { frame(p, "from", e.from)? } else { 0 };
-    let mut to = if e.to.is_some() { frame(p, "to", e.to)? } else { media.frames };
+    let mut to = if e.to.is_some() {
+        frame(p, "to", e.to)?
+    } else if e.length.is_some() {
+        from + frame(p, "length", e.length)?
+    } else if media.still {
+        from + 3 * p.fps_num / p.fps_den
+    } else {
+        media.frames
+    };
     if to > media.frames {
         notes.push(format!("{id} dura {} s; se uso hasta el final.", p.seconds(media.frames)));
         to = media.frames;
@@ -118,14 +151,58 @@ fn clip(p: &mut Project, e: &Edit, start: u64, notes: &mut Vec<String>) -> Resul
     if len == 0 || start + len > MAX_FRAMES {
         return Err("El clip queda demasiado corto o demasiado largo.".to_string());
     }
-    let mut item = Item { media: id, fit: "fill".to_string(), focus_x: 0.5, focus_y: 0.5, volume_db: 0.0 };
-    look(&mut item, e)?;
+    let mut item = Item { media: id, fit: "fill".to_string(), focus_x: 0.5, focus_y: 0.5, volume_db: 0.0, zoom: 1.0, zoom_to: 1.0,
+        span: len, place: None, enter: "none".to_string(), transition: None };
+    look(&mut item, e, p.fps_num as f64 / p.fps_den as f64)?;
     p.items.push(item);
     let c = Clip { item: (p.items.len() - 1) as u32, start, len, origin: from, skip: 0, num, den };
     Ok((c, media.has_video, media.has_audio))
 }
 
-fn look(item: &mut Item, e: &Edit) -> Result<(), String> {
+fn choice(name: &str, value: &str, allowed: &[&str]) -> Result<String, String> {
+    if allowed.iter().any(|a| *a == value) {
+        return Ok(value.to_string());
+    }
+    Err(format!("\"{name}\" no puede ser \"{value}\". Usa: {}.", allowed.join(", ")))
+}
+
+fn within(name: &str, value: Option<f64>, usual: f64, low: f64, high: f64) -> Result<f64, String> {
+    let v = value.unwrap_or(usual);
+    if v >= low && v <= high { Ok(v) } else { Err(format!("\"{name}\" debe estar entre {low} y {high}.")) }
+}
+
+fn look(item: &mut Item, e: &Edit, fps: f64) -> Result<(), String> {
+    if let Some(z) = e.zoom {
+        // Un solo valor deja el acercamiento quieto.
+        item.zoom = z;
+        item.zoom_to = z;
+    }
+    item.zoom = within("zoom", Some(item.zoom), 1.0, 1.0, 4.0)?;
+    item.zoom_to = within("zoom_to", e.zoom_to, item.zoom_to, 1.0, 4.0)?;
+    if e.width.is_some() || (item.place.is_some() && (e.x.is_some() || e.y.is_some() || e.radius.is_some())) {
+        let old = item.place.clone().unwrap_or(Place { x: 0.5, y: 0.5, width: 0.5, radius: 0.04 });
+        item.place = Some(Place {
+            x: within("x", e.x, old.x, 0.0, 1.0)?,
+            y: within("y", e.y, old.y, 0.0, 1.0)?,
+            width: within("width", e.width, old.width, 0.02, 1.0)?,
+            radius: within("radius", e.radius, old.radius, 0.0, 0.5)?,
+        });
+        if item.enter == "none" && e.enter.is_none() {
+            item.enter = "fade".to_string();
+        }
+    } else if e.x.is_some() || e.y.is_some() || e.radius.is_some() {
+        return Err("\"x\", \"y\" y \"radius\" necesitan \"width\", el ancho del apoyo.".to_string());
+    }
+    if let Some(v) = &e.enter {
+        item.enter = choice("enter", v, &["none", "fade", "slide"])?;
+    }
+    if let Some(kind) = &e.transition {
+        item.transition = if kind == "cut" { None } else {
+            let kind = choice("transition", kind, &["cut", "fade", "slide", "zoom", "flash"])?;
+            let seconds = within("transition_seconds", e.transition_seconds, 0.4, 0.1, 2.0)?;
+            Some(Transition { kind, frames: ((seconds * fps / 2.0 + 0.5) as u64).max(1) * 2 })
+        };
+    }
     if let Some(fit) = &e.fit {
         if fit != "fill" && fit != "fit" {
             return Err("\"fit\" debe ser \"fill\" o \"fit\".".to_string());
@@ -150,6 +227,57 @@ fn everywhere(p: &mut Project, change: impl Fn(&[Clip]) -> Vec<Clip>) {
     }
     for track in p.audio.iter_mut() {
         *track = Track::from_clips(&change(&track.to_clips()));
+    }
+    for track in p.graphics.iter_mut() {
+        *track = Track::from_clips(&change(&track.to_clips()));
+    }
+}
+
+/// Pone el clip en la primera pista libre desde `level`, y la crea si hace falta.
+fn stack(tracks: &mut Vec<Track>, level: usize, clip: Clip) {
+    let mut level = level;
+    while level < tracks.len() && !free(&tracks[level], &clip) {
+        level += 1;
+    }
+    if level == tracks.len() {
+        tracks.push(Track { clips: Vec::new() });
+    }
+    put(&mut tracks[level], clip);
+}
+
+/// Cambia los campos de un elemento que vengan en la operacion.
+fn describe(g: &mut Graphic, e: &Edit) -> Result<(), String> {
+    if let Some(v) = &e.text { g.text = v.clone(); }
+    if let Some(v) = &e.detail { g.detail = v.clone(); }
+    if let Some(v) = &e.items { g.items = v.clone(); }
+    if let Some(v) = &e.prefix { g.prefix = v.clone(); }
+    if let Some(v) = &e.suffix { g.suffix = v.clone(); }
+    if let Some(v) = e.decimals { g.decimals = v; }
+    if let Some(v) = e.start_value { g.start_value = v; }
+    if let Some(v) = e.end_value { g.end_value = v; }
+    if e.y.is_some() { g.y = Some(share("y", e.y, 0.5)?); }
+    if let Some(v) = &e.enter { g.enter = choice("enter", v, &["none", "fade", "slide", "pop"])?; }
+    g.size = within("size", e.size, g.size, 0.3, 3.0)?;
+    claqueta_draw::check(g)
+}
+
+/// La pista y el clip que estan en `at`: los de `track`, o el primero que haya.
+fn pick(p: &Project, track: &Option<String>, at: u64) -> Result<(String, usize, usize), String> {
+    for (kind, tracks) in [("video", &p.video), ("audio", &p.audio), ("graphics", &p.graphics)] {
+        for (level, t) in tracks.iter().enumerate() {
+            if track.is_some() && *track != Some(format!("{kind}{level}")) {
+                continue;
+            }
+            for (i, c) in t.clips.iter().enumerate() {
+                if c.start <= at && at < c.start + c.len {
+                    return Ok((kind.to_string(), level, i));
+                }
+            }
+        }
+    }
+    match track {
+        Some(t) => Err(format!("No hay nada en la pista \"{t}\" en ese momento. Mira las pistas con show.")),
+        None => Err("No hay ningun clip en ese momento.".to_string()),
     }
 }
 
@@ -196,14 +324,7 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             if !has_video {
                 return Err("Ese material no tiene imagen.".to_string());
             }
-            let mut level = 1;
-            while level < p.video.len() && !free(&p.video[level], &c) {
-                level += 1;
-            }
-            if level == p.video.len() {
-                p.video.push(Track { clips: Vec::new() });
-            }
-            put(&mut p.video[level], c);
+            stack(&mut p.video, 1, c);
             Ok(())
         }
         // Pone un sonido sin mover nada.
@@ -213,14 +334,7 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             if !has_audio {
                 return Err("Ese material no tiene sonido.".to_string());
             }
-            let mut level = 1;
-            while level < p.audio.len() && !free(&p.audio[level], &c) {
-                level += 1;
-            }
-            if level == p.audio.len() {
-                p.audio.push(Track { clips: Vec::new() });
-            }
-            put(&mut p.audio[level], c);
+            stack(&mut p.audio, 1, c);
             Ok(())
         }
         "split" => {
@@ -243,38 +357,89 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             let (at, size) = (frame(p, "at", e.at)?, frame(p, "length", e.length)?);
             room(p, at, size)
         }
-        // Cambia el aspecto o el volumen del clip principal que esta en `at`.
+        // Cambia el clip o el elemento que esta en `at`.
         "set" => {
             let at = frame(p, "at", e.at)?;
-            let mut hit = None;
-            for tracks in [&p.video, &p.audio] {
-                for track in tracks.iter() {
-                    for c in track.clips.iter() {
-                        if hit.is_none() && c.start <= at && at < c.start + c.len {
-                            hit = Some((c.item, c.start));
+            let (kind, level, i) = pick(p, &e.track, at)?;
+            let fps = p.fps_num as f64 / p.fps_den as f64;
+            if kind == "graphics" {
+                let c = p.graphics[level].clips[i].clone();
+                let mut fresh = p.texts[c.item as usize].clone();
+                describe(&mut fresh, e)?;
+                p.texts.push(fresh);
+                p.graphics[level].clips[i].item = (p.texts.len() - 1) as u32;
+                return Ok(());
+            }
+            let c = if kind == "video" { p.video[level].clips[i].clone() } else { p.audio[level].clips[i].clone() };
+            let mut fresh = p.items[c.item as usize].clone();
+            look(&mut fresh, e, fps)?;
+            p.items.push(fresh);
+            let id = (p.items.len() - 1) as u32;
+            // La voz y la imagen del mismo clip comparten sus datos.
+            for tracks in [&mut p.video, &mut p.audio] {
+                for track in tracks.iter_mut() {
+                    for other in track.clips.iter_mut() {
+                        if other.item == c.item && other.start == c.start {
+                            other.item = id;
                         }
                     }
                 }
             }
-            let Some((item, start)) = hit else {
-                return Err("No hay ningun clip en ese momento.".to_string());
-            };
-            let mut fresh = p.items[item as usize].clone();
-            look(&mut fresh, e)?;
-            p.items.push(fresh);
-            let id = (p.items.len() - 1) as u32;
-            for track in p.video.iter_mut() {
-                for c in track.clips.iter_mut() {
-                    if c.item == item && c.start == start { c.item = id; }
-                }
-            }
-            for track in p.audio.iter_mut() {
-                for c in track.clips.iter_mut() {
-                    if c.item == item && c.start == start { c.item = id; }
-                }
-            }
             Ok(())
         }
-        _ => Err("No existe. Usa append, insert, overlay, sound, split, remove, gap o set.".to_string()),
+        // Quita un apoyo, un sonido o un texto sin mover lo demas.
+        "delete" => {
+            let at = frame(p, "at", e.at)?;
+            if e.track.is_none() {
+                return Err("Falta \"track\". Mira las pistas con show.".to_string());
+            }
+            let (kind, level, i) = pick(p, &e.track, at)?;
+            let track = match kind.as_str() {
+                "video" => &mut p.video[level],
+                "audio" => &mut p.audio[level],
+                _ => &mut p.graphics[level],
+            };
+            track.clips.remove(i);
+            Ok(())
+        }
+        "graphic" => {
+            let (at, len) = (frame(p, "at", e.at)?, frame(p, "length", e.length)?);
+            if len < 2 || at + len > MAX_FRAMES {
+                return Err("\"length\" es demasiado corto o demasiado largo.".to_string());
+            }
+            if at >= p.total() {
+                return Err(format!("El video dura {} s.", p.seconds(p.total())));
+            }
+            let kind = e.kind.clone().ok_or("Falta \"kind\": title, name, number, list o note.".to_string())?;
+            let mut g = Graphic { kind, text: String::new(), detail: String::new(), items: Vec::new(), start_value: 0.0,
+                end_value: 0.0, decimals: 0, prefix: String::new(), suffix: String::new(), y: None, size: 1.0, enter: String::new() };
+            describe(&mut g, e)?;
+            p.texts.push(g);
+            let c = Clip { item: (p.texts.len() - 1) as u32, start: at, len, origin: 0, skip: 0, num: 1, den: 1 };
+            stack(&mut p.graphics, 0, c);
+            Ok(())
+        }
+        "captions" => {
+            let old = p.captions.clone().unwrap_or(Caption { style: "word".to_string(), y: None,
+                size: 1.0, upper: false, most_words: None });
+            let style = e.style.clone().unwrap_or(old.style.clone());
+            if style == "none" {
+                p.captions = None;
+                return Ok(());
+            }
+            p.captions = Some(Caption {
+                style: choice("style", &style, &["word", "box", "plain", "none"])?,
+                y: if e.y.is_some() { Some(within("y", e.y, 0.5, 0.05, 0.95)?) } else { old.y },
+                size: within("size", e.size, old.size, 0.3, 3.0)?,
+                upper: e.upper.unwrap_or(old.upper),
+                most_words: e.most_words.map(|n| n.max(1).min(20)).or(old.most_words),
+            });
+            Ok(())
+        }
+        "progress" => {
+            p.progress_bar = e.show.unwrap_or(true);
+            Ok(())
+        }
+        _ => Err("No existe. Usa append, insert, overlay, sound, graphic, captions, progress, split, remove, gap, set o delete.".to_string()),
     }
 }

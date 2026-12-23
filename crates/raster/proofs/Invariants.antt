@@ -1,0 +1,24 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, ◌+◌, ◌*◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌, ◌^◌
+from Rattle.claqueta_raster.crate.given use blend_row-given, scale_row-given, straighten-given
+
+abbrev pub blend_row {𝓁} : blend_row-given {𝓁, _}
+blend_row = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.dst.old ≡ now.n) × (now.n ≡ length now.args.dst.old);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub scale_row {𝓁} : scale_row-given {𝓁, _}
+scale_row = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.dst.old ≡ now.n) × (now.n ≡ length now.args.dst.old)
+    × (now.at ≤ 2 ^ 40 + now.i * 2 ^ 24);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub straighten {𝓁} : straighten-given {𝓁, _}
+straighten = record {
+  loop-i = λ now. (now.i ≤ now.n) × (length now.row.old ≡ now.n) × (now.n ≡ length now.args.row.old);
+  loop-i-measure = λ now. now.n - now.i;
+}

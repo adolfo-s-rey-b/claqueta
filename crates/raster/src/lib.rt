@@ -1,0 +1,100 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Mezcla de pixeles, fila por fila. Colores RGBA ya multiplicados por su transparencia.
+
+/// Un canal de `s`, con transparencia `cover`, puesto sobre `d`.
+pub fn over(d: u8, s: u32, cover: u32) -> u8
+    requires small { (s ≤ 255) × (cover ≤ 255) }
+    ensures exact { result ≡ specs.over d s cover }
+{
+    let sum = s + (d as u32 * (255 - cover) + 127) / 255;
+    if sum > 255 { 255 } else { sum as u8 }
+}
+
+/// Pone la fila `src` sobre `dst`. `alpha` va de 0 a 256.
+pub fn blend_row(dst: &mut [u8], src: &[u8], alpha: u32)
+    requires same { length src.now ≡ length dst.old }
+    requires small { alpha ≤ 256 }
+    ensures same { length dst.new ≡ length dst.old }
+{
+    let n = dst.len();
+    let mut i = 0;
+    while i + 4 <= n {
+        let cover = src[i + 3] as u32 * alpha / 256;
+        if cover > 0 {
+            dst[i] = over(dst[i], src[i] as u32 * alpha / 256, cover);
+            dst[i + 1] = over(dst[i + 1], src[i + 1] as u32 * alpha / 256, cover);
+            dst[i + 2] = over(dst[i + 2], src[i + 2] as u32 * alpha / 256, cover);
+            dst[i + 3] = over(dst[i + 3], cover, cover);
+        }
+        i = i + 4;
+    }
+}
+
+/// El valor entre cuatro pixeles vecinos. `fx` y `fy` van de 0 a 255.
+pub fn between(a: u8, b: u8, c: u8, d: u8, fx: u32, fy: u32) -> u32
+    requires small { (fx < 256) × (fy < 256) }
+    ensures { result ≤ 255 }
+{
+    let top = a as u32 * (256 - fx) + b as u32 * fx;
+    let low = c as u32 * (256 - fx) + d as u32 * fx;
+    (top * (256 - fy) + low * fy) / 65536
+}
+
+/// Como `blend_row`, pero agranda o reduce: el pixel `i` toma el punto `from + i * step` de las filas `top` y `low`.
+///
+/// `from` y `step` llevan 16 bits de fraccion. Lo que cae fuera de la fila no se pinta.
+pub fn scale_row(dst: &mut [u8], top: &[u8], low: &[u8], fy: u32, from: u64, step: u64, alpha: u32)
+    requires same { length top.now ≡ length low.now }
+    requires small { (alpha ≤ 256) × (fy < 256) × (from < 2 ^ 40) × (step < 2 ^ 24) }
+    requires row { length dst.old ≤ 2 ^ 20 }
+    ensures same { length dst.new ≡ length dst.old }
+{
+    let n = dst.len();
+    let wide = top.len();
+    let mut i = 0;
+    let mut at = from;
+    while i + 4 <= n {
+        let x = (at / 65536) as usize * 4;
+        if x + 8 <= wide {
+            let fx = (at / 256 % 256) as u32;
+            let cover = between(top[x + 3], top[x + 7], low[x + 3], low[x + 7], fx, fy) * alpha / 256;
+            if cover > 0 {
+                let r = between(top[x], top[x + 4], low[x], low[x + 4], fx, fy) * alpha / 256;
+                let g = between(top[x + 1], top[x + 5], low[x + 1], low[x + 5], fx, fy) * alpha / 256;
+                let b = between(top[x + 2], top[x + 6], low[x + 2], low[x + 6], fx, fy) * alpha / 256;
+                dst[i] = over(dst[i], r, cover);
+                dst[i + 1] = over(dst[i + 1], g, cover);
+                dst[i + 2] = over(dst[i + 2], b, cover);
+                dst[i + 3] = over(dst[i + 3], cover, cover);
+            }
+        }
+        i = i + 4;
+        at = at + step;
+    }
+}
+
+/// Quita la multiplicacion por la transparencia, que es como FFmpeg espera los colores.
+pub fn straighten(row: &mut [u8])
+    ensures same { length row.new ≡ length row.old }
+{
+    let n = row.len();
+    let mut i = 0;
+    while i + 4 <= n {
+        let cover = row[i + 3] as u32;
+        if 0 < cover && cover < 255 {
+            row[i] = widen(row[i], cover);
+            row[i + 1] = widen(row[i + 1], cover);
+            row[i + 2] = widen(row[i + 2], cover);
+        }
+        i = i + 4;
+    }
+}
+
+fn widen(c: u8, cover: u32) -> u8
+    requires some { (0 < cover) × (cover ≤ 255) }
+{
+    let v = (c as u32 * 255 + cover / 2) / cover;
+    if v > 255 { 255 } else { v as u8 }
+}

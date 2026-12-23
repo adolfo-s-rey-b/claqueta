@@ -1,0 +1,188 @@
+//! De letras a imagenes: cada texto se dibuja una vez y luego solo se mueve.
+
+use rattle_json::Serde;
+use rattle_svg::{CompiledSvg, Options, decode, RenderOptions, SvgOptions};
+use rune_font::{FontRef, GlyphScratch, OutlineSink};
+
+/// Una imagen con los colores ya multiplicados por su transparencia. `dx` y `dy` van del ancla a su esquina.
+pub struct Sprite {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+    pub dx: i64,
+    pub dy: i64,
+}
+
+/// La marca de quien publica. Vive en `brand.json`, dentro del proyecto. Todo es opcional.
+#[derive(Serde, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Brand {
+    /// Fondo de tarjetas y barras.
+    pub primary: Option<String>,
+    /// Lo que debe resaltar: palabra activa, cifras.
+    pub accent: Option<String>,
+    /// Texto sobre video o sobre `primary`.
+    pub text: Option<String>,
+    /// Texto sobre `accent`, y paneles oscuros.
+    pub ink: Option<String>,
+    /// Archivos TTF u OTF, relativos a la carpeta del proyecto.
+    pub font_strong: Option<String>,
+    pub font_soft: Option<String>,
+}
+
+pub struct Face {
+    bytes: Vec<u8>,
+}
+
+/// Un texto convertido en contorno.
+pub struct Line {
+    pub path: String,
+    pub width: f64,
+}
+
+struct Pen {
+    out: String,
+    x: f32,
+    y: f32,
+}
+
+impl OutlineSink for Pen {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.out.push_str(&format!("M{:.2} {:.2}", self.x + x, self.y - y));
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.out.push_str(&format!("L{:.2} {:.2}", self.x + x, self.y - y));
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.out.push_str(&format!("Q{:.2} {:.2} {:.2} {:.2}", self.x + cx, self.y - cy, self.x + x, self.y - y));
+    }
+    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+        self.out.push_str(&format!("C{:.2} {:.2} {:.2} {:.2} {:.2} {:.2}", self.x + ax, self.y - ay,
+            self.x + bx, self.y - by, self.x + x, self.y - y));
+    }
+    fn close(&mut self) {
+        self.out.push('Z');
+    }
+}
+
+impl Face {
+    pub fn new(bytes: Vec<u8>) -> Result<Face, String> {
+        FontRef::from_data(&bytes).map_err(|e| format!("La fuente no se puede leer: {e:?}"))?;
+        Ok(Face { bytes })
+    }
+
+    /// El contorno de `text`, con la linea base en `y` = 0 y el borde izquierdo en `x`.
+    pub fn line(&self, text: &str, size: f64, x: f64, y: f64) -> Result<Line, String> {
+        let bad = |e: rune_font::FontError| format!("No puedo dibujar \"{text}\": {e:?}");
+        let font = FontRef::from_data(&self.bytes).map_err(bad)?;
+        let scale = size as f32 / font.head().map_err(bad)?.units_per_em as f32;
+        let run = font.shape_run(text, scale).map_err(bad)?;
+        let mut pen = Pen { out: String::new(), x: x as f32, y: y as f32 };
+        let mut scratch = GlyphScratch::default();
+        for g in run.glyphs().iter() {
+            if g.gid.0 == 0 {
+                return Err(format!("La fuente no tiene algun signo de \"{text}\". Quita emojis o simbolos raros."));
+            }
+            let (at, base) = (pen.x, pen.y);
+            pen.x = at + g.x_offset;
+            pen.y = base - g.y_offset;
+            font.outline_glyph_scaled(g.gid, &[], scale, &mut scratch, &mut pen).map_err(bad)?;
+            pen.x = at + g.x_advance;
+            pen.y = base;
+        }
+        Ok(Line { width: (pen.x - x as f32) as f64, path: pen.out })
+    }
+
+    pub fn width(&self, text: &str, size: f64) -> Result<f64, String> {
+        Ok(self.line(text, size, 0.0, 0.0)?.width)
+    }
+}
+
+pub struct Theme {
+    pub width: u64,
+    pub height: u64,
+    /// Pixeles por unidad: un video de 1080 en su lado menor tiene unidad 1.
+    pub unit: f64,
+    pub primary: String,
+    pub accent: String,
+    pub text: String,
+    pub ink: String,
+    pub strong: Face,
+    pub soft: Face,
+}
+
+fn color(value: Option<String>, usual: &str) -> Result<String, String> {
+    let c = value.unwrap_or(usual.to_string());
+    if !c.starts_with('#') || c.len() != 7 || !c.is_ascii() || !c[1..].chars().all(|x| x.is_ascii_hexdigit()) {
+        return Err(format!("El color \"{c}\" debe ir como #1a2b3c."));
+    }
+    Ok(c)
+}
+
+fn built_in(text: &str) -> Result<Vec<u8>, String> {
+    rattle_encoding::base64::decode(text.trim()).map_err(|_| "La fuente incluida esta danada.".to_string())
+}
+
+impl Theme {
+    pub fn new(brand: Brand, dir: &str, width: u64, height: u64) -> Result<Theme, String> {
+        let load = |file: &Option<String>, usual: &str| -> Result<Face, String> {
+            match file {
+                None => Face::new(built_in(usual)?),
+                Some(f) => {
+                    let path = if f.starts_with('/') { f.clone() } else { format!("{dir}/{f}") };
+                    Face::new(std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?).map_err(|e| format!("{path}: {e}"))
+                }
+            }
+        };
+        let side = if width < height { width } else { height };
+        Ok(Theme {
+            width,
+            height,
+            unit: side as f64 / 1080.0,
+            strong: load(&brand.font_strong, include_str!("fonts/Poppins-ExtraBold.b64"))?,
+            soft: load(&brand.font_soft, include_str!("fonts/Poppins-Medium.b64"))?,
+            primary: color(brand.primary, "#14213d")?,
+            accent: color(brand.accent, "#ffd400")?,
+            text: color(brand.text, "#ffffff")?,
+            ink: color(brand.ink, "#101418")?,
+        })
+    }
+}
+
+/// Dibuja un fragmento de SVG en el rectangulo dado, a un pixel por unidad.
+pub fn picture(body: &str, x: f64, y: f64, width: f64, height: f64) -> Result<Sprite, String> {
+    let (left, top) = (x.floor(), y.floor());
+    let (w, h) = ((x + width).ceil() - left, (y + height).ceil() - top);
+    if !(w >= 1.0 && h >= 1.0 && w <= 4096.0 && h <= 4096.0) {
+        return Err("El texto es demasiado grande para dibujarlo.".to_string());
+    }
+    let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"{left} {top} {w} {h}\">{body}</svg>");
+    let doc = CompiledSvg::parse(svg.as_bytes(), &SvgOptions::default()).map_err(|e| format!("No pude dibujar: {e:?}"))?;
+    let map = doc.render(&RenderOptions { target_px: [w as u32, h as u32], ..RenderOptions::default() })
+        .map_err(|e| format!("No pude dibujar: {e:?}"))?;
+    Ok(Sprite {
+        width: map.width() as usize,
+        height: map.height() as usize,
+        dx: left as i64,
+        dy: top as i64,
+        pixels: map.into_data(),
+    })
+}
+
+/// Una mascara blanca con esquinas redondas.
+pub fn round_mask(width: u64, height: u64, radius: f64) -> Result<Vec<u8>, String> {
+    let body = format!("<rect width=\"{width}\" height=\"{height}\" rx=\"{radius:.1}\" fill=\"#fff\"/>");
+    Ok(picture(&body, 0.0, 0.0, width as f64, height as f64)?.pixels)
+}
+
+/// Dibuja un archivo SVG entero. Los colores salen sin multiplicar por su transparencia.
+pub fn vector(bytes: &[u8]) -> Result<Sprite, String> {
+    let small = decode(bytes, Options { scale: 1.0, ..Options::default() }).map_err(|e| format!("No se puede dibujar: {e:?}"))?;
+    let options = if small.width >= small.height {
+        Options { width: Some(1600), ..Options::default() }
+    } else {
+        Options { height: Some(1600), ..Options::default() }
+    };
+    let image = decode(bytes, options).map_err(|e| format!("No se puede dibujar: {e:?}"))?;
+    Ok(Sprite { width: image.width as usize, height: image.height as usize, pixels: image.rgba, dx: 0, dy: 0 })
+}

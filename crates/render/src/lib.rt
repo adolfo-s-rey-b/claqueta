@@ -3,11 +3,12 @@
 //! Del proyecto al archivo de video.
 
 mod audio;
+mod layers;
 mod media;
 mod video;
 
 pub use media::{audio_path, import};
-pub use video::{Quality, Summary, frame, render};
+pub use video::{Quality, Spoken, Summary, frame, render};
 
 /// Resume un texto en 16 letras, para nombrar archivos de la cache. No es criptografico.
 pub fn hash(text: &str) -> String {
@@ -29,12 +30,23 @@ pub fn exists(path: &str) -> bool {
     std::fs::metadata(path).is_ok()
 }
 
+/// Algo que no se repite entre procesos ni entre hilos.
+pub(crate) fn own() -> String {
+    let who = format!("{} {:?}", std::process::id(), std::thread::current().id());
+    hash(&who)[..12].to_string()
+}
+
 /// Produce un archivo de la cache con FFmpeg, y le da su nombre solo cuando esta completo.
-pub fn make(path: &str, mut args: Vec<String>) -> Result<(), String> {
+pub fn make(path: &str, args: Vec<String>) -> Result<(), String> {
+    make_with(path, args, |args| claqueta_sys::run("ffmpeg", args).map(|_| ()))
+}
+
+pub(crate) fn make_with(path: &str, mut args: Vec<String>, action: impl FnOnce(&[String]) -> Result<(), String>) -> Result<(), String> {
     let dot = path.rfind('.').unwrap_or(path.len());
-    let fresh = format!("{}.parte{}", &path[..dot], &path[dot..]);
+    // Un nombre propio, por si otro proceso o tramo produce lo mismo a la vez.
+    let fresh = format!("{}.{}-parte{}", &path[..dot], own(), &path[dot..]);
     args.push(fresh.clone());
-    if let Err(e) = claqueta_sys::run("ffmpeg", &args) {
+    if let Err(e) = action(&args) {
         let _ = std::fs::remove_file(&fresh);
         return Err(e);
     }

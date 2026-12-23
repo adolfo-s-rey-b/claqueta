@@ -5,8 +5,10 @@
 Put your footage, photos, script and ideas in a folder. An agent such as Claude Code or Codex uses Claqueta to cut, order,
 title, caption and export. If you don't like something, say so in plain words and it fixes that without starting over.
 
-> **Work in progress.** It cuts, joins and exports video, transcribes speech and picks takes by comparing them with the script.
-> Captions, titles and photos are not there yet. See the [status table](README.md#estado).
+> **Work in progress.** It cuts, joins and exports video, transcribes speech, picks takes by comparing them with the script, and
+> adds captions, titles, figures and photos. Audio leveling, color and the agent interface are not there yet. See the [status table](README.md#estado).
+
+![Sample titles, figures, lists, photos and captions](docs/imagenes/muestra.jpg)
 
 - **Originals are never modified.** Edits live in a project file that can be undone.
 - **Everything runs locally on the CPU.** No GPU is needed.

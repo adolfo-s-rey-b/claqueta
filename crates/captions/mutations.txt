@@ -1,0 +1,4 @@
+src/lib.rt	wider > limit ||	false ||
+src/lib.rt	at - first >= most	at - first > most
+src/lib.rt	            first = at;	            first = at + 1;
+src/lib.rt	if first < at {	if first + 1 < at {
