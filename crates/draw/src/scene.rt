@@ -21,9 +21,21 @@ pub struct Mark {
     /// Cuando nace y muere el elemento entero, que puede tener varias imagenes seguidas.
     pub born: u64,
     pub dies: u64,
-    /// none, fade, pop, slide o fill.
+    /// none, fade, pop, slide, rise, beat, draw, grow, echo o fill.
     pub enter: &'static str,
-    pub leave: bool,
+    /// none, fade, drop o slide.
+    pub leave: &'static str,
+    /// Solo se ven las columnas anteriores a esta.
+    pub cut: Option<i64>,
+    /// Cuanto se corre durante toda su vida, en pixeles.
+    pub drift: (i64, i64),
+}
+
+impl Mark {
+    /// Una imagen quieta en la esquina, que se completa con lo que haga falta.
+    pub fn still(sprite: Arc<Sprite>) -> Mark {
+        Mark { sprite, x: 0, y: 0, from: 0, to: 0, born: 0, dies: 0, enter: "none", leave: "none", cut: None, drift: (0, 0) }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -41,8 +53,9 @@ struct Look {
     y: i64,
     scale: u64,
     alpha: u32,
-    /// Parte visible del ancho.
-    shown: u64,
+    /// La primera fila y la ultima columna que se ven.
+    top: i64,
+    right: i64,
 }
 
 pub struct Painter {
@@ -64,11 +77,15 @@ impl Painter {
         let slide = (width.min(height) / 12) as i64;
         let (mut x0, mut y0, mut x1, mut y1) = (width as i64, height as i64, 0i64, 0i64);
         for m in marks.iter() {
-            let side = if m.enter == "slide" { slide } else { 0 };
-            x0 = x0.min(m.x + m.sprite.dx - side);
-            y0 = y0.min(m.y + m.sprite.dy);
-            x1 = x1.max(m.x + m.sprite.dx + m.sprite.width as i64);
-            y1 = y1.max(m.y + m.sprite.dy + m.sprite.height as i64);
+            let (w, h) = (m.sprite.width as i64, m.sprite.height as i64);
+            let echo = |n: i64| if m.enter == "echo" { n } else { 0 };
+            let early = if m.enter == "slide" { slide } else { 0 };
+            let late = if m.leave == "slide" { slide } else { 0 };
+            let low = if m.enter == "rise" || m.leave == "drop" { slide * 2 } else { 0 };
+            x0 = x0.min(m.x + m.sprite.dx - early.max(echo(w)) + m.drift.0.min(0));
+            y0 = y0.min(m.y + m.sprite.dy - echo(h) + m.drift.1.min(0));
+            x1 = x1.max(m.x + m.sprite.dx + w + late.max(echo(w)) + m.drift.0.max(0));
+            y1 = y1.max(m.y + m.sprite.dy + h + low.max(echo(h)) + m.drift.1.max(0));
         }
         // Lados pares: el color del video se guarda cada dos pixeles.
         x0 = x0.max(0) / 2 * 2;
@@ -90,7 +107,8 @@ impl Painter {
         if t < m.from || t >= m.to {
             return None;
         }
-        let mut one = Look { mark: i, x: m.x, y: m.y, scale: WHOLE, alpha: 256, shown: WHOLE };
+        let mut one = Look { mark: i, x: m.x, y: m.y, scale: WHOLE, alpha: 256,
+            top: 0, right: m.cut.unwrap_or(m.sprite.width as i64) };
         let p = settle(progress(t.saturating_sub(m.born) + 1, self.enter));
         match m.enter {
             "fade" => one.alpha = mix(0, 256, p) as u32,
@@ -102,16 +120,41 @@ impl Painter {
                 one.alpha = mix(0, 256, p) as u32;
                 one.x -= mix(self.slide as u64, 0, p) as i64;
             }
+            // Sube desde abajo.
+            "rise" => {
+                one.alpha = mix(0, 256, p) as u32;
+                one.y += mix(self.slide as u64 * 2, 0, p) as i64;
+            }
+            // Se traza de izquierda a derecha.
+            "draw" => one.right = mix(0, m.sprite.width as u64, settle(progress(t.saturating_sub(m.born) + 1, self.enter * 2))) as i64,
+            // Crece desde su base.
+            "grow" => one.top = mix(m.sprite.height as u64, 0, settle(progress(t.saturating_sub(m.born) + 1, self.enter * 3))) as i64,
+            // Una copia que se agranda y se borra.
+            "echo" => {
+                let p = settle(progress(t.saturating_sub(m.born), (m.dies - m.born).max(1)));
+                one.scale = mix(WHOLE * 5 / 4, WHOLE * 5 / 2, p);
+                one.alpha = mix(150, 0, p) as u32;
+            }
             // Palabra activa: un golpe corto, sin transparencia.
             "beat" => one.scale = mix(WHOLE * 9 / 10, WHOLE, settle(progress(t.saturating_sub(m.born) + 1, self.enter / 2 + 1))),
             // Barra de avance: se llena durante toda su vida.
-            "fill" => one.shown = progress(t.saturating_sub(m.born) + 1, (m.dies - m.born).max(1)),
+            "fill" => one.right = mix(0, m.sprite.width as u64, progress(t.saturating_sub(m.born) + 1, (m.dies - m.born).max(1))) as i64,
             _ => {}
         }
-        if m.leave && t + self.leave >= m.dies {
-            let left = m.dies.saturating_sub(t + 1);
-            one.alpha = one.alpha * mix(0, 256, progress(left, self.leave)) as u32 / 256;
+        if m.leave != "none" && t + self.leave >= m.dies {
+            let left = progress(m.dies.saturating_sub(t + 1), self.leave);
+            let gone = WHOLE - left;
+            one.alpha = one.alpha * mix(0, 256, left) as u32 / 256;
+            match m.leave {
+                // Cae cada vez mas rapido.
+                "drop" => one.y += mix(0, self.slide as u64 * 2, gone * gone / WHOLE) as i64,
+                "slide" => one.x += mix(0, self.slide as u64, gone * gone / WHOLE) as i64,
+                _ => {}
+            }
         }
+        let life = progress(t.saturating_sub(m.born), (m.dies - m.born).max(1)) as i64;
+        one.x += m.drift.0 * life / WHOLE as i64;
+        one.y += m.drift.1 * life / WHOLE as i64;
         Some(one)
     }
 
@@ -140,12 +183,12 @@ fn paint(canvas: &mut [u8], area: Box2, s: &Sprite, look: &Look) {
     let row = (cw * 4) as usize;
     if look.scale == WHOLE {
         let (x, y) = (look.x + s.dx - area.x as i64, look.y + s.dy - area.y as i64);
-        let wide = (s.width as u64 * look.shown / WHOLE) as i64;
+        let wide = look.right.max(0).min(s.width as i64);
         let (first, last) = ((-x).max(0), wide.min(cw - x));
         if first >= last {
             return;
         }
-        for sy in (-y).max(0)..(s.height as i64).min(ch - y) {
+        for sy in (-y).max(look.top)..(s.height as i64).min(ch - y) {
             let from = sy as usize * s.width * 4;
             let to = (y + sy) as usize * row;
             blend_row(

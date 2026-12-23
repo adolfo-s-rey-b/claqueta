@@ -37,6 +37,8 @@ pub struct Project {
     pub captions: Option<Caption>,
     #[serde(default)]
     pub progress_bar: bool,
+    #[serde(default)]
+    pub logo: Option<Logo>,
     /// Volumen final, en LUFS. Sin valor, la mezcla queda como salga.
     pub loudness: Option<f64>,
 }
@@ -61,6 +63,37 @@ pub struct Media {
     pub alpha: bool,
 }
 
+/// El logo que acompana todo el video. Va encima de las imagenes y debajo de los textos.
+#[derive(Serde, Clone)]
+pub struct Logo {
+    pub media: String,
+    /// El centro y el ancho, de 0 a 1.
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    /// Lo pinta de un solo color. Vacio deja los suyos.
+    pub color: String,
+}
+
+/// Fondos que Claqueta dibuja: no salen de un archivo. `card` llena la pantalla y `shade` la oscurece desde un borde.
+pub const DRAWN: [&str; 2] = ["card", "shade"];
+
+impl Media {
+    /// Un fondo dibujado. Su estilo y su color se guardan en la ruta.
+    pub fn drawn(id: &str, kind: &str, style: &str, color: &str, width: u64, height: u64, frames: u64) -> Media {
+        let path = format!("{kind}:{style}:{color}");
+        Media { id: id.to_string(), key: path.clone(), path, frames, width, height, has_video: true, has_audio: false, still: true,
+            alpha: kind == "shade" }
+    }
+
+    /// Clase, estilo y color, si es un fondo dibujado.
+    pub fn drawing(&self) -> Option<(&str, &str, &str)> {
+        let mut parts = self.path.split(':');
+        let kind = parts.next()?;
+        if DRAWN.contains(&kind) { Some((kind, parts.next()?, parts.next()?)) } else { None }
+    }
+}
+
 /// Donde va un apoyo que no llena la pantalla. Todo de 0 a 1.
 #[derive(Serde, Clone)]
 pub struct Place {
@@ -71,12 +104,15 @@ pub struct Place {
     pub width: f64,
     /// Esquinas redondas, frente al ancho del apoyo.
     pub radius: f64,
+    /// Alto frente al del video. Sin valor, conserva la forma del original.
+    #[serde(default)]
+    pub height: Option<f64>,
 }
 
 /// Como se pasa del clip anterior a este.
 #[derive(Serde, Clone)]
 pub struct Transition {
-    /// fade, slide, zoom o flash.
+    /// fade, slide, up, zoom, flash o whip.
     pub kind: String,
     pub frames: u64,
 }
@@ -85,7 +121,7 @@ pub struct Transition {
 #[derive(Serde, Clone)]
 pub struct Item {
     pub media: String,
-    /// "fill" llena el cuadro y recorta; "fit" muestra todo con bordes.
+    /// "fill" llena el cuadro y recorta; "fit" muestra todo con bordes negros y "blur", con su propia imagen borrosa detras.
     pub fit: String,
     /// Punto de interes del original al recortar, de 0 a 1.
     pub focus_x: f64,
@@ -97,7 +133,7 @@ pub struct Item {
     /// Cuadros del clip al crearlo. El acercamiento avanza sobre esta medida aunque despues se corte.
     pub span: u64,
     pub place: Option<Place>,
-    /// Entrada y salida de un apoyo: none, fade o slide.
+    /// Entrada de un apoyo: none, fade, slide, rise, grow o blur.
     pub enter: String,
     pub transition: Option<Transition>,
     /// Quitar ruido de fondo y retumbes.
@@ -107,6 +143,54 @@ pub struct Item {
     /// Bajar mientras alguien habla.
     pub duck: bool,
     pub color: Color,
+    /// Salida: none, fade, drop o slide. Vacio es fade si tiene entrada.
+    #[serde(default)]
+    pub exit: String,
+    /// Hacia donde se corre el punto de interes mientras dura.
+    #[serde(default)]
+    pub focus_x_to: Option<f64>,
+    #[serde(default)]
+    pub focus_y_to: Option<f64>,
+    /// Grados, a favor del reloj. Solo en recuadros.
+    #[serde(default)]
+    pub angle: f64,
+    /// Color del marco de un recuadro. Vacio es sin marco.
+    #[serde(default)]
+    pub border: String,
+    /// Desenfoque, de 0 a 1.
+    #[serde(default)]
+    pub blur: f64,
+    /// none, mono o retro.
+    #[serde(default)]
+    pub look: String,
+    /// El logo sobre este clip: vacio lo deja igual, none lo esconde y un color lo pinta.
+    #[serde(default)]
+    pub logo: String,
+    /// Este apoyo queda detras de la persona de la imagen principal.
+    #[serde(default)]
+    pub behind: bool,
+    /// Deja solo a la persona y vuelve transparente su fondo.
+    #[serde(default)]
+    pub cutout: bool,
+    /// Cuanto tarda el sonido en entrar y en irse, en segundos.
+    #[serde(default)]
+    pub fade_in: f64,
+    #[serde(default)]
+    pub fade_out: f64,
+}
+
+impl Item {
+    pub fn new(media: &str, span: u64) -> Item {
+        Item { media: media.to_string(), fit: "fill".to_string(), focus_x: 0.5, focus_y: 0.5, volume_db: 0.0, zoom: 1.0, zoom_to: 1.0,
+            span, place: None, enter: "none".to_string(), transition: None, clean: false, even: false, duck: false, color: Color::none(),
+            exit: String::new(), focus_x_to: None, focus_y_to: None, angle: 0.0, border: String::new(), blur: 0.0, look: String::new(),
+            logo: String::new(), behind: false, cutout: false, fade_in: 0.0, fade_out: 0.0 }
+    }
+
+    /// Como se va: lo que se pidio, o lo que corresponde a su entrada.
+    pub fn leaves(&self) -> &str {
+        if !self.exit.is_empty() { &self.exit } else if self.enter == "none" { "none" } else { "fade" }
+    }
 }
 
 /// Correccion de color. Cero no cambia nada.
@@ -248,7 +332,14 @@ impl Project {
         for item in self.items.iter() {
             self.find(&item.media)?;
             if let Some(id) = &item.color.like {
-                self.find(id)?;
+                if self.find(id)?.drawing().is_some() {
+                    return Err(format!("\"like\" necesita una foto o un video, no \"{id}\"."));
+                }
+            }
+        }
+        if let Some(logo) = &self.logo {
+            if !self.find(&logo.media)?.has_video {
+                return Err("El logo debe ser una imagen.".to_string());
             }
         }
         Ok(())

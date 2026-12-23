@@ -314,7 +314,7 @@ pub fn run(all: Vec<String>, input: Option<String>) -> Result<String, String> {
                 }
                 // Un proyecto de paso, solo con ese original y en su propio formato.
                 p = Project { width: m.width / 2 * 2, height: m.height / 2 * 2, items: Vec::new(), video: vec![Track { clips: Vec::new() }],
-                    audio: vec![Track { clips: Vec::new() }], graphics: Vec::new(), texts: Vec::new(), captions: None, progress_bar: false, ..p };
+                    audio: vec![Track { clips: Vec::new() }], graphics: Vec::new(), texts: Vec::new(), captions: None, progress_bar: false, logo: None, ..p };
                 let long = if m.still { 1.0 } else { p.seconds(m.frames) };
                 apply(&mut p, &[Edit::append(id, 0.0, long)])?;
             }

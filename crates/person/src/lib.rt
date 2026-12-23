@@ -1,0 +1,312 @@
+#![dialect(Rust)]
+
+//! Separa a las personas del fondo, sin tarjeta grafica ni otros programas.
+//!
+//! El modelo es una red pequena que mira la imagen en 256 por 256 y dice, por cada punto, cuanto es de una persona.
+//! `tools/persona` explica de donde sale y como se convierte.
+
+/// Lado de la imagen que entra y de la mascara que sale.
+pub const SIDE: usize = 256;
+
+const MODEL: &str = include_str!("model.txt");
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Conv,
+    Deep,
+    Grow,
+    Relu,
+    Swish,
+    Sigmoid,
+    Mean,
+    Add,
+    Times,
+    Double,
+}
+
+struct Step {
+    kind: Kind,
+    out: usize,
+    a: usize,
+    b: usize,
+    /// Medidas del resultado: alto, ancho y canales.
+    h: usize,
+    w: usize,
+    c: usize,
+    kernel: usize,
+    stride: usize,
+    /// Pesos ordenados para sumar de a un canal de entrada sobre todos los de salida.
+    weights: Vec<f32>,
+    bias: Vec<f32>,
+}
+
+pub struct Model {
+    steps: Vec<Step>,
+    results: usize,
+}
+
+/// Un numero de 16 bits en coma flotante.
+fn half(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0f32 } else { 1.0 };
+    let exponent = ((bits >> 10) & 31) as i32;
+    let part = (bits & 1023) as f32;
+    if exponent == 0 { sign * part * 2.0f32.powi(-24) } else { sign * (1.0 + part / 1024.0) * 2.0f32.powi(exponent - 15) }
+}
+
+impl Model {
+    pub fn new() -> Result<Model, String> {
+        let bad = || "El modelo de personas esta danado.".to_string();
+        let lines: Vec<&str> = MODEL.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+        let (last, program) = lines.split_last().ok_or(bad())?;
+        let bytes = rattle_encoding::base64::decode(last).map_err(|_| bad())?;
+        let numbers: Vec<f32> = bytes.chunks_exact(2).map(|b| half(u16::from_le_bytes([b[0], b[1]]))).collect();
+        // Canales de cada resultado, para saber cuantos pesos usa cada paso.
+        let mut channels = vec![3usize];
+        let mut steps = Vec::new();
+        let mut used = 0;
+        for line in program.iter() {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let n: Vec<usize> = words.iter().skip(1).filter_map(|w| w.parse().ok()).collect();
+            if n.len() != 8 {
+                return Err(bad());
+            }
+            let kind = match words[0] {
+                "conv" => Kind::Conv,
+                "deep" => Kind::Deep,
+                "grow" => Kind::Grow,
+                "relu" => Kind::Relu,
+                "swish" => Kind::Swish,
+                "sigmoid" => Kind::Sigmoid,
+                "mean" => Kind::Mean,
+                "add" => Kind::Add,
+                "times" => Kind::Times,
+                "doublehalf" => Kind::Double,
+                _ => return Err(bad()),
+            };
+            let (out, a, b, c, kernel) = (n[0], n[1], n[2], n[5], n[6]);
+            let enter = *channels.get(a).ok_or(bad())?;
+            let mut take = |size: usize| -> Result<Vec<f32>, String> {
+                let part = numbers.get(used..used + size).ok_or(bad())?.to_vec();
+                used += size;
+                Ok(part)
+            };
+            let (weights, bias) = match kind {
+                Kind::Conv | Kind::Grow => {
+                    // Llegan como salida, fila, columna, entrada. Quedan como fila, columna, entrada, salida.
+                    let raw = take(c * kernel * kernel * enter)?;
+                    let mut sorted = vec![0.0f32; raw.len()];
+                    let cell = kernel * kernel * enter;
+                    for o in 0..c {
+                        for i in 0..cell {
+                            sorted[i * c + o] = raw[o * cell + i];
+                        }
+                    }
+                    (sorted, take(c)?)
+                }
+                Kind::Deep => (take(kernel * kernel * c)?, take(c)?),
+                _ => (Vec::new(), Vec::new()),
+            };
+            if channels.len() <= out {
+                channels.resize(out + 1, 0);
+            }
+            channels[out] = c;
+            steps.push(Step { kind, out, a, b, h: n[3], w: n[4], c, kernel, stride: n[7], weights, bias });
+        }
+        if used != numbers.len() {
+            return Err(bad());
+        }
+        Ok(Model { steps, results: channels.len() })
+    }
+
+    /// Cuanto es de una persona cada punto, de 0 a 255. `image` trae SIDE x SIDE pixeles RGB.
+    pub fn mask(&self, image: &[u8]) -> Vec<u8> {
+        let mut all: Vec<Vec<f32>> = vec![Vec::new(); self.results];
+        all[0] = image.iter().map(|v| *v as f32 / 255.0).collect();
+        let mut last = 0;
+        for s in self.steps.iter() {
+            let y = s.run(&all);
+            all[s.out] = y;
+            last = s.out;
+        }
+        all[last].iter().map(|v| (v * 255.0 + 0.5) as u8).collect()
+    }
+}
+
+/// Suma `k` veces la fila `from` sobre `to`.
+fn pile(to: &mut [f32], from: &[f32], k: f32) {
+    for (y, x) in to.iter_mut().zip(from.iter()) {
+        *y += *x * k;
+    }
+}
+
+impl Step {
+    fn run(&self, all: &[Vec<f32>]) -> Vec<f32> {
+        let x = &all[self.a];
+        let c = self.c;
+        match self.kind {
+            Kind::Relu => x.iter().map(|v| v.max(0.0)).collect(),
+            Kind::Swish => x.iter().map(|v| v * (v + 3.0).max(0.0).min(6.0) / 6.0).collect(),
+            Kind::Sigmoid => x.iter().map(|v| 1.0 / (1.0 + (-*v).exp())).collect(),
+            Kind::Add => x.iter().zip(all[self.b].iter()).map(|(a, b)| a + b).collect(),
+            Kind::Times => {
+                let k = &all[self.b];
+                let mut y = x.clone();
+                for row in y.chunks_exact_mut(c) {
+                    for (v, k) in row.iter_mut().zip(k.iter()) {
+                        *v *= *k;
+                    }
+                }
+                y
+            }
+            Kind::Mean => {
+                let mut y = vec![0.0f32; c];
+                for row in x.chunks_exact(c) {
+                    pile(&mut y, row, 1.0);
+                }
+                let n = (x.len() / c) as f32;
+                y.iter().map(|v| v / n).collect()
+            }
+            Kind::Double => self.double(x),
+            Kind::Conv if self.kernel == 1 => self.point(x),
+            Kind::Conv | Kind::Deep => self.window(x),
+            Kind::Grow => self.grow(x),
+        }
+    }
+
+    /// Mezcla los canales de cada punto. Aqui se va casi todo el tiempo.
+    fn point(&self, x: &[f32]) -> Vec<f32> {
+        let c = self.c;
+        let enter = self.weights.len() / c;
+        let mut y = Vec::with_capacity(self.h * self.w * c);
+        for from in x.chunks_exact(enter) {
+            let start = y.len();
+            y.extend_from_slice(&self.bias);
+            let to = &mut y[start..];
+            for (v, row) in from.iter().zip(self.weights.chunks_exact(c)) {
+                // Muchos valores son cero y no aportan.
+                if *v != 0.0 {
+                    pile(to, row, *v);
+                }
+            }
+        }
+        y
+    }
+
+    /// Una ventana de `kernel` por `kernel` que avanza de a `stride`. Fuera de la imagen todo es cero.
+    fn window(&self, x: &[f32]) -> Vec<f32> {
+        let (h, w, c, k, s) = (self.h, self.w, self.c, self.kernel, self.stride);
+        let deep = self.kind == Kind::Deep;
+        let enter = if deep { c } else { self.weights.len() / (k * k * c) };
+        let (ih, iw) = (h * s, w * s);
+        let before = ((h - 1) * s + k).saturating_sub(ih) / 2;
+        let mut y = Vec::with_capacity(h * w * c);
+        for row in 0..h {
+            for col in 0..w {
+                let start = y.len();
+                y.extend_from_slice(&self.bias);
+                let to = &mut y[start..];
+                for i in 0..k {
+                    let sy = row * s + i;
+                    if sy < before || sy - before >= ih {
+                        continue;
+                    }
+                    for j in 0..k {
+                        let sx = col * s + j;
+                        if sx < before || sx - before >= iw {
+                            continue;
+                        }
+                        let at = ((sy - before) * iw + sx - before) * enter;
+                        let from = &x[at..at + enter];
+                        if deep {
+                            let f = &self.weights[(i * k + j) * c..(i * k + j + 1) * c];
+                            for ((t, v), f) in to.iter_mut().zip(from.iter()).zip(f.iter()) {
+                                *t += *v * *f;
+                            }
+                        } else {
+                            let cell = (i * k + j) * enter * c;
+                            for (n, v) in from.iter().enumerate() {
+                                pile(to, &self.weights[cell + n * c..cell + (n + 1) * c], *v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        y
+    }
+
+    /// Al doble de tamano, mezclando los vecinos.
+    fn double(&self, x: &[f32]) -> Vec<f32> {
+        let (h, w, c) = (self.h, self.w, self.c);
+        let near = |i: usize, all: usize| {
+            let p = ((i as f32 + 0.5) / 2.0 - 0.5).max(0.0);
+            let a = p as usize;
+            (a.min(all - 1), (a + 1).min(all - 1), p - a as f32)
+        };
+        let wide = w / 2;
+        let mut y = vec![0.0f32; h * w * c];
+        for row in 0..h {
+            let (r0, r1, fy) = near(row, h / 2);
+            for col in 0..w {
+                let (c0, c1, fx) = near(col, wide);
+                let to = &mut y[(row * w + col) * c..(row * w + col + 1) * c];
+                for (r, q, k) in [(r0, c0, (1.0 - fy) * (1.0 - fx)), (r0, c1, (1.0 - fy) * fx), (r1, c0, fy * (1.0 - fx)), (r1, c1, fy * fx)] {
+                    if k > 0.0 {
+                        pile(to, &x[(r * wide + q) * c..(r * wide + q + 1) * c], k);
+                    }
+                }
+            }
+        }
+        y
+    }
+
+    /// Cada punto se vuelve un cuadro de dos por dos.
+    fn grow(&self, x: &[f32]) -> Vec<f32> {
+        let (h, w, c) = (self.h, self.w, self.c);
+        let enter = self.weights.len() / (4 * c);
+        let mut y = vec![0.0f32; h * w * c];
+        for row in 0..h {
+            for col in 0..w {
+                let from = &x[(row / 2 * (w / 2) + col / 2) * enter..(row / 2 * (w / 2) + col / 2 + 1) * enter];
+                let cell = (row % 2 * 2 + col % 2) * enter * c;
+                let to = &mut y[(row * w + col) * c..(row * w + col + 1) * c];
+                to.copy_from_slice(&self.bias);
+                for (n, v) in from.iter().enumerate() {
+                    pile(to, &self.weights[cell + n * c..cell + (n + 1) * c], *v);
+                }
+            }
+        }
+        y
+    }
+}
+
+/// Las mascaras de varios cuadros seguidos, repartidas en `workers` hilos. `images` trae un cuadro tras otro.
+pub fn masks(images: &[u8], workers: usize) -> Result<Vec<u8>, String> {
+    let model = Model::new()?;
+    let one = SIDE * SIDE * 3;
+    let count = images.len() / one;
+    if count == 0 {
+        return Err("No hay cuadros para separar a la persona.".to_string());
+    }
+    let share = count.div_ceil(workers.max(1));
+    let mut out: Vec<u8> = Vec::with_capacity(count * SIDE * SIDE);
+    std::thread::scope(|s| {
+        let parts: Vec<_> = images[..count * one].chunks(share * one)
+            .map(|part| s.spawn(|| part.chunks_exact(one).flat_map(|i| model.mask(i)).collect::<Vec<u8>>())).collect();
+        for p in parts {
+            out.extend(p.join().unwrap_or(Vec::new()));
+        }
+    });
+    if out.len() != count * SIDE * SIDE {
+        return Err("No pude separar a la persona.".to_string());
+    }
+    // El borde duda de un cuadro a otro: los cambios pequenos se promedian para que no tiemble.
+    let area = SIDE * SIDE;
+    for i in area..out.len() {
+        let (now, before) = (out[i] as i32, out[i - area] as i32);
+        if (now - before).abs() < 90 {
+            out[i] = ((now + before + 1) / 2) as u8;
+        }
+    }
+    Ok(out)
+}

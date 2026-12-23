@@ -6,8 +6,8 @@ Tú pones tus grabaciones, tus fotos, tu guion y tus ideas en una carpeta. Un ag
 para cortar, ordenar, titular, subtitular y exportar. Si algo no te gusta, se lo dices con tus palabras y lo corrige sin
 empezar de cero.
 
-> **Primera versión.** Funciona de principio a fin, pero solo se ha probado con videos y voces sintéticas. Falta usarla con grabaciones
-> de personas reales.
+> **Versión temprana.** Funciona de principio a fin. Se prueba con material sintético y se ha usado con una sola grabación de personas
+> reales: revisa siempre el video antes de publicarlo.
 
 ## Empezar
 
@@ -31,7 +31,8 @@ Cada elemento de la imagen es una línea de JSON sobre un fondo de prueba. Ver [
 ## Qué hace
 
 - **Entiende lo que dices.** Transcribe en tu computador, elige la mejor toma de cada frase del guion y quita silencios y errores.
-- **Pone la imagen.** Subtítulos que siguen la voz, títulos, cifras que suben, listas, fotos, acercamientos y transiciones.
+- **Pone la imagen.** Subtítulos que siguen la voz, títulos, cifras que suben, gráficas de barras, emojis, fotos, tu logo y transiciones.
+- **Separa a la persona del fondo.** Puede poner una foto o un color detrás de quien habla.
 - **Cuida el sonido y el color.** Nivela la voz, baja la música al hablar, quita ruido parejo e iguala tomas.
 - **Saca varios formatos** del mismo proyecto: vertical, horizontal y cuadrado.
 - **Se revisa.** Le muestra imágenes al agente y le avisa de cortes en mitad de una palabra, textos que no caben o tramos negros.
@@ -51,7 +52,7 @@ No genera video ni imágenes con IA, no sigue la cara de forma automática y no 
 
 En un computador sin tarjeta gráfica (Intel i7-8700), un agente en una sesión nueva recibió dos tomas con errores, un guion, una foto y una
 canción. Entregó dos videos de 28 segundos, vertical y horizontal, en 6 minutos y 11 segundos, contando lo que el agente pensó. Las
-tomas eran sintéticas: falta repetirlo con una persona real.
+tomas eran sintéticas y se midió con la versión 0.1.0.
 
 ## Sobre Rattle
 

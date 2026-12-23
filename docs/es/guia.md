@@ -44,8 +44,7 @@ Solo se rehace lo que cambia. Y si el resultado era mejor antes, pide que lo des
 
 ## Qué no hace
 
-No genera video, voces ni imágenes con IA. No sigue la cara de forma automática, no cambia el fondo y no publica en redes. Los textos no
-aceptan emojis.
+No genera video, voces ni imágenes con IA. No sigue la cara de forma automática y no publica en redes.
 
 Revisa siempre el video antes de publicarlo: los subtítulos pueden traer mal un nombre o una sigla.
 

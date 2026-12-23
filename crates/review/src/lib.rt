@@ -143,13 +143,13 @@ fn sharpness(p: &Project, n: &mut Notes) -> Result<(), String> {
         for c in track.clips.iter() {
             let it = &p.items[c.item as usize];
             let m = p.find(&it.media)?;
-            if m.width == 0 || m.height == 0 || m.path.to_lowercase().ends_with(".svg") || told.contains(&m.id) {
+            if m.width == 0 || m.height == 0 || m.path.to_lowercase().ends_with(".svg") || m.drawing().is_some() || told.contains(&m.id) {
                 continue;
             }
             let (across, down) = (p.width as f64 / m.width as f64, p.height as f64 / m.height as f64);
             let grow = match &it.place {
-                Some(place) => across * place.width,
-                None if it.fit == "fit" => across.min(down),
+                Some(place) => (across * place.width).max(place.height.map(|h| down * h).unwrap_or(0.0)),
+                None if it.fit != "fill" => across.min(down),
                 None => across.max(down),
             } * it.zoom.max(it.zoom_to);
             if grow > 2.0 {

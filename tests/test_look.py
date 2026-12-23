@@ -208,7 +208,7 @@ class Look(unittest.TestCase):
         self.words("a"); self.assertIn("transcri", run("render", self.p, self.dir / "x.mp4", ok=False)["error"])
         (self.p / ".claqueta/voz/a.json").unlink()
         self.assertIn("transcribe", run("render", self.p, self.dir / "x.mp4", ok=False)["error"])
-        edit(self.p, dict(op="captions", style="none"), dict(op="graphic", kind="title", text="hola 😀", at=0, length=1))
+        edit(self.p, dict(op="captions", style="none"), dict(op="graphic", kind="title", text="hola \ue123", at=0, length=1))
         self.assertIn("fuente", run("frame", self.p, 0.5, self.dir / "x.png", ok=False)["error"])
 
     def test_references(self):
@@ -219,11 +219,14 @@ class Look(unittest.TestCase):
                 "nombre": dict(kind="name", text="Ana Gómez", detail="Economista"),
                 "cifra": dict(kind="number", end_value=1250000, prefix="$", text="ahorro en un año"),
                 "lista": dict(kind="list", text="Ideas", items=["Separa el 10%", "Revisa tus suscripciones", "Compara tasas"]),
-                "nota": dict(kind="note", text="Dato de ejemplo")}
+                "nota": dict(kind="note", text="Dato de ejemplo"),
+                "bloque": dict(kind="title", text="Más *crédito* 🚀", style="block", y=0.7),
+                "barras": dict(kind="bars", text="Ahorro por año", items=["2024", "2025", "*2026*"], values=[4.2, 10, 17.3], decimals=1, prefix="$"),
+                "dibujos": dict(kind="sticker", text="💰", count=9)}
         edit(self.p, dict(op="append", media="a"))
         for name, spec in each.items():
             edit(self.p, dict(op="graphic", at=0, length=5, **spec)); self.compare(name, 3.5); run("undo", self.p)
-        for style in ("word", "box"):
+        for style in ("word", "label", "box"):
             edit(self.p, dict(op="captions", style=style)); self.compare(f"subtitulos-{style}", 0.9)
         self.compare("horizontal", 0.9, "--size", "1920x1080")
 

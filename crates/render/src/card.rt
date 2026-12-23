@@ -1,0 +1,89 @@
+//! Los fondos que Claqueta dibuja: tarjetas de color, franjas degradadas, marcos y mascaras.
+
+use crate::{exists, hash, make, own};
+use claqueta_draw::{Sprite, Theme, blend, lightness, picture, round_mask};
+use claqueta_sys::words;
+
+/// Guarda pixeles RGBA como PNG. Los colores van sin multiplicar por su transparencia.
+pub fn save(path: &str, pixels: &[u8], width: u64, height: u64) -> Result<(), String> {
+    let raw = format!("{path}.{}.rgba", own());
+    std::fs::write(&raw, pixels).map_err(|e| format!("{raw}: {e}"))?;
+    let mut args = words("-v error -nostdin -y -f rawvideo -pix_fmt rgba -s");
+    args.push(format!("{width}x{height}"));
+    args.push("-i".to_string());
+    args.push(raw.clone());
+    args.extend(words("-frames:v 1 -update 1"));
+    let result = make(path, args);
+    let _ = std::fs::remove_file(&raw);
+    result
+}
+
+/// Un archivo de la cache que depende solo de `what`.
+fn cached(dir: &str, what: &str, width: u64, height: u64, draw: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<String, String> {
+    let path = format!("{}/f-{}.png", crate::cache(dir)?, hash(&format!("v2 {what} {width} {height}")));
+    if !exists(&path) {
+        save(&path, &draw()?, width, height)?;
+    }
+    Ok(path)
+}
+
+fn rgb(c: &str) -> [u8; 3] {
+    let part = |i: usize| u8::from_str_radix(&c[1 + i * 2..3 + i * 2], 16).unwrap_or(0);
+    [part(0), part(1), part(2)]
+}
+
+/// Una tarjeta (`card`) o una franja (`shade`) del tamano del video.
+pub fn background(dir: &str, t: &Theme, kind: &str, style: &str, color: &str, width: u64, height: u64) -> Result<String, String> {
+    let color = t.color(color, &t.primary);
+    cached(dir, &format!("{kind} {style} {color}"), width, height, || {
+        if kind == "card" { return Ok(card(style, &color, width, height)?.pixels); }
+        let c = rgb(&color);
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        // Llena en el borde y transparente a los dos quintos.
+        let reach = height as f64 * 0.42;
+        for y in 0..height {
+            let from = if style == "bottom" { height - 1 - y } else { y } as f64;
+            let left = (1.0 - from / reach).max(0.0);
+            let alpha = (left * left * (3.0 - 2.0 * left) * 242.0) as u8;
+            for _ in 0..width {
+                pixels.extend_from_slice(&[c[0], c[1], c[2], alpha]);
+            }
+        }
+        Ok(pixels)
+    })
+}
+
+fn card(style: &str, color: &str, width: u64, height: u64) -> Result<Sprite, String> {
+    let (w, h) = (width as f64, height as f64);
+    // Lo claro se oscurece y lo oscuro se aclara, para que el dibujo siempre se note.
+    let far = if lightness(color) > 0.35 { "#000000" } else { "#ffffff" };
+    let back = |end: f64| format!("<defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"{color}\"/>\
+        <stop offset=\"1\" stop-color=\"{}\"/></linearGradient></defs><rect width=\"{w}\" height=\"{h}\" fill=\"url(#g)\"/>", blend(color, far, end));
+    let body = match style {
+        "gradient" => back(0.22),
+        "blocks" => {
+            // Una escalera de cuadros redondeados que cruza la pantalla.
+            let side = w.min(h) * 0.42;
+            let mut out = back(0.08);
+            let ink = blend(color, far, 0.12);
+            let steps = [(0.55, -0.35), (0.55, 0.6), (-0.4, 1.55), (-0.4, 2.5), (0.55, 3.45), (1.5, 3.45), (1.5, 4.4)];
+            // En horizontal la escalera avanza hacia la derecha.
+            for (a, b) in steps.iter() {
+                let (x, y) = if h >= w { (a, b) } else { (b, a) };
+                out.push_str(&format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{side:.1}\" height=\"{side:.1}\" rx=\"{:.1}\" fill=\"{ink}\"/>",
+                    x * side, y * side, side * 0.1));
+            }
+            out
+        }
+        _ => format!("<rect width=\"{w}\" height=\"{h}\" fill=\"{color}\"/>"),
+    };
+    picture(&body, 0.0, 0.0, w, h)
+}
+
+/// Un rectangulo de esquinas redondas de un solo color.
+pub fn frame(dir: &str, width: u64, height: u64, radius: f64, color: &str) -> Result<String, String> {
+    cached(dir, &format!("marco {radius:.1} {color}"), width, height, || {
+        let c = rgb(color);
+        Ok(round_mask(width, height, radius)?.iter().skip(3).step_by(4).flat_map(|a| [c[0], c[1], c[2], *a]).collect())
+    })
+}

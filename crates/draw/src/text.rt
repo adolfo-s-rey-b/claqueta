@@ -28,16 +28,66 @@ pub struct Brand {
     /// Archivos TTF u OTF, relativos a la carpeta del proyecto.
     pub font_strong: Option<String>,
     pub font_soft: Option<String>,
+    /// La de los titulares en bloque. Sin ella se usa `font_strong`.
+    pub font_title: Option<String>,
 }
 
 pub struct Face {
     bytes: Vec<u8>,
 }
 
-/// Un texto convertido en contorno.
+/// Un texto convertido en contorno. Los emojis van aparte, porque traen sus colores.
 pub struct Line {
     pub path: String,
+    pub icons: String,
     pub width: f64,
+    /// Hasta donde llega el texto despues de cada signo.
+    pub stops: Vec<f64>,
+}
+
+impl Line {
+    pub fn svg(&self, fill: &str) -> String {
+        format!("<path d=\"{}\" fill=\"{fill}\"/>{}", self.path, self.icons)
+    }
+}
+
+/// Los dibujos de Twemoji: sus codigos, una barra y el dibujo, de 36 por 36. Lo arma `tools/emojis`.
+const EMOJIS: &str = include_str!("emojis.txt");
+
+/// El emoji con que empieza `rest`: cuantos signos ocupa y su dibujo.
+fn emoji(rest: &[char]) -> Option<(usize, &'static str)> {
+    let first = *rest.first()?;
+    // Los tonos de piel y el selector de color no cambian el dibujo.
+    let plain = |c: char| c == '\u{fe0f}' || ('\u{1f3fb}'..='\u{1f3ff}').contains(&c);
+    let start = format!("{:x}", first as u32);
+    let mut best: Option<(usize, &'static str)> = None;
+    let mut from = 0;
+    while let Some(at) = EMOJIS[from..].find(&format!("\n{start}")) {
+        let line = &EMOJIS[from + at + 1..];
+        let line = &line[..line.find('\n').unwrap_or(line.len())];
+        from += at + 1;
+        let Some((codes, picture)) = line.split_once('|') else { continue };
+        let mut used = 0;
+        let mut fits = true;
+        for code in codes.split('-') {
+            while used > 0 && used < rest.len() && plain(rest[used]) {
+                used += 1;
+            }
+            if used < rest.len() && format!("{:x}", rest[used] as u32) == code {
+                used += 1;
+            } else {
+                fits = false;
+                break;
+            }
+        }
+        while used < rest.len() && plain(rest[used]) {
+            used += 1;
+        }
+        if fits && best.map(|b| used > b.0).unwrap_or(true) {
+            best = Some((used, picture));
+        }
+    }
+    best
 }
 
 struct Pen {
@@ -71,26 +121,58 @@ impl Face {
         Ok(Face { bytes })
     }
 
-    /// El contorno de `text`, con la linea base en `y` = 0 y el borde izquierdo en `x`.
+    /// El contorno de `text`, con la linea base en `y` y el borde izquierdo en `x`.
     pub fn line(&self, text: &str, size: f64, x: f64, y: f64) -> Result<Line, String> {
         let bad = |e: rune_font::FontError| format!("No puedo dibujar \"{text}\": {e:?}");
         let font = FontRef::from_data(&self.bytes).map_err(bad)?;
         let scale = size as f32 / font.head().map_err(bad)?.units_per_em as f32;
-        let run = font.shape_run(text, scale).map_err(bad)?;
+        let has = |c: char| font.shape_run(&c.to_string(), scale).map(|r| r.glyphs().iter().all(|g| g.gid.0 != 0)).unwrap_or(false);
+        let mut all = Line { path: String::new(), icons: String::new(), width: 0.0, stops: Vec::new() };
         let mut pen = Pen { out: String::new(), x: x as f32, y: y as f32 };
         let mut scratch = GlyphScratch::default();
-        for g in run.glyphs().iter() {
-            if g.gid.0 == 0 {
-                return Err(format!("La fuente no tiene algun signo de \"{text}\". Quita emojis o simbolos raros."));
+        let signs: Vec<char> = text.chars().collect();
+        let mut i = 0;
+        let mut run = String::new();
+        while i <= signs.len() {
+            // Un signo que la fuente tiene se dibuja con ella, salvo que pida color.
+            let colored = matches!(signs.get(i + 1), Some('\u{fe0f}') | Some('\u{20e3}'));
+            let found = match signs.get(i) {
+                Some(c) if colored || (!c.is_ascii() && !has(*c)) => emoji(&signs[i..]),
+                _ => None,
+            };
+            if found.is_none() && i < signs.len() {
+                if signs[i] != '\u{fe0f}' {
+                    run.push(signs[i]);
+                }
+                i += 1;
+                continue;
             }
-            let (at, base) = (pen.x, pen.y);
-            pen.x = at + g.x_offset;
-            pen.y = base - g.y_offset;
-            font.outline_glyph_scaled(g.gid, &[], scale, &mut scratch, &mut pen).map_err(bad)?;
-            pen.x = at + g.x_advance;
-            pen.y = base;
+            if !run.is_empty() {
+                let shaped = font.shape_run(&run, scale).map_err(bad)?;
+                for g in shaped.glyphs().iter() {
+                    if g.gid.0 == 0 {
+                        return Err(format!("La fuente no tiene algun signo de \"{text}\". Quita los simbolos raros."));
+                    }
+                    let (at, base) = (pen.x, pen.y);
+                    pen.x = at + g.x_offset;
+                    pen.y = base - g.y_offset;
+                    font.outline_glyph_scaled(g.gid, &[], scale, &mut scratch, &mut pen).map_err(bad)?;
+                    pen.x = at + g.x_advance;
+                    pen.y = base;
+                    all.stops.push(pen.x as f64 - x);
+                }
+                run.clear();
+            }
+            let Some((used, picture)) = found else { break };
+            all.icons.push_str(&format!("<g transform=\"translate({:.2} {:.2}) scale({:.4})\">{picture}</g>",
+                pen.x as f64 + size * 0.04, y - size * 0.86, size / 36.0));
+            pen.x += size as f32 * 1.08;
+            all.stops.push(pen.x as f64 - x);
+            i += used;
         }
-        Ok(Line { width: (pen.x - x as f32) as f64, path: pen.out })
+        all.width = pen.x as f64 - x;
+        all.path = pen.out;
+        Ok(all)
     }
 
     pub fn width(&self, text: &str, size: f64) -> Result<f64, String> {
@@ -109,14 +191,41 @@ pub struct Theme {
     pub ink: String,
     pub strong: Face,
     pub soft: Face,
+    pub title: Face,
+}
+
+fn is_color(c: &str) -> bool {
+    c.starts_with('#') && c.len() == 7 && c.is_ascii() && c[1..].chars().all(|x| x.is_ascii_hexdigit())
 }
 
 fn color(value: Option<String>, usual: &str) -> Result<String, String> {
     let c = value.unwrap_or(usual.to_string());
-    if !c.starts_with('#') || c.len() != 7 || !c.is_ascii() || !c[1..].chars().all(|x| x.is_ascii_hexdigit()) {
-        return Err(format!("El color \"{c}\" debe ir como #1a2b3c."));
+    if is_color(&c) { Ok(c) } else { Err(format!("El color \"{c}\" debe ir como #1a2b3c.")) }
+}
+
+/// Los colores de la marca se pueden pedir por su nombre.
+pub const COLORS: [&str; 4] = ["primary", "accent", "text", "ink"];
+
+pub fn check_color(name: &str, c: &str) -> Result<(), String> {
+    if is_color(c) || COLORS.contains(&c) { Ok(()) } else {
+        Err(format!("\"{name}\" debe ir como #1a2b3c, o ser {}.", COLORS.join(", ")))
     }
-    Ok(c)
+}
+
+/// El color entre `a` y `b`, segun `share`, de 0 a 1.
+pub fn blend(a: &str, b: &str, share: f64) -> String {
+    let part = |c: &str, i: usize| u32::from_str_radix(&c[1 + i * 2..3 + i * 2], 16).unwrap_or(0) as f64;
+    let mut out = "#".to_string();
+    for i in 0..3 {
+        out.push_str(&format!("{:02x}", (part(a, i) * (1.0 - share) + part(b, i) * share).round() as u32));
+    }
+    out
+}
+
+/// Cuanta luz tiene un color, de 0 a 1.
+pub fn lightness(c: &str) -> f64 {
+    let part = |i: usize| u32::from_str_radix(&c[1 + i * 2..3 + i * 2], 16).unwrap_or(0) as f64 / 255.0;
+    part(0) * 0.2126 + part(1) * 0.7152 + part(2) * 0.0722
 }
 
 fn built_in(text: &str) -> Result<Vec<u8>, String> {
@@ -135,17 +244,35 @@ impl Theme {
             }
         };
         let side = if width < height { width } else { height };
+        let strong = include_str!("fonts/Poppins-ExtraBold.b64");
+        let title = if brand.font_title.is_some() { &brand.font_title } else { &brand.font_strong };
         Ok(Theme {
             width,
             height,
             unit: side as f64 / 1080.0,
-            strong: load(&brand.font_strong, include_str!("fonts/Poppins-ExtraBold.b64"))?,
+            title: load(title, strong)?,
+            strong: load(&brand.font_strong, strong)?,
             soft: load(&brand.font_soft, include_str!("fonts/Poppins-Medium.b64"))?,
             primary: color(brand.primary, "#14213d")?,
             accent: color(brand.accent, "#ffd400")?,
             text: color(brand.text, "#ffffff")?,
             ink: color(brand.ink, "#101418")?,
         })
+    }
+}
+
+impl Theme {
+    /// El color pedido, o `usual` si no se pidio ninguno.
+    pub fn color(&self, asked: &str, usual: &str) -> String {
+        match asked {
+            "" => usual.to_string(),
+            "primary" => self.primary.clone(),
+            "accent" => self.accent.clone(),
+            "text" => self.text.clone(),
+            "ink" => self.ink.clone(),
+            c if is_color(c) => c.to_string(),
+            _ => usual.to_string(),
+        }
     }
 }
 

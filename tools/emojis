@@ -1,0 +1,30 @@
+#!/usr/bin/env -S python3 -I
+"""Junta los dibujos de Twemoji en un solo archivo: una linea por emoji, con sus codigos y su dibujo.
+
+    tools/emojis svg-15.0.0.tgz crates/draw/src/emojis.txt
+
+El paquete es https://registry.npmjs.org/@twemoji/svg/-/svg-15.0.0.tgz. Los tonos de piel se dibujan con el amarillo
+de siempre, y no se incluyen las familias. Los dibujos son de Twitter y otros autores, con licencia CC-BY 4.0.
+"""
+import base64, hashlib, re, sys, tarfile
+
+SUM = "ZSPef2B6nBaYnfgdTbAy4jgW95o7pi2xPGwGCU+WMTxo7J6B1lMPTWwSq/wTuiMq+N0khQ90CcvYp1wFoQpo/w=="
+PEOPLE = {"1f466", "1f467", "1f468", "1f469", "1f9d1", "1f9d2"}
+raw = open(sys.argv[1], "rb").read()
+if base64.b64encode(hashlib.sha512(raw).digest()).decode() != SUM:
+    sys.exit("emojis: el paquete no es el esperado")
+rows = []
+for m in tarfile.open(sys.argv[1]):
+    if not m.name.endswith(".svg"):
+        continue
+    codes = m.name.split("/")[-1][:-4].split("-")
+    if any(0x1f3fb <= int(c, 16) <= 0x1f3ff for c in codes) or sum(c in PEOPLE for c in codes) > 1:
+        continue
+    rows.append((codes, m))
+with tarfile.open(sys.argv[1]) as t, open(sys.argv[2], "w") as out:
+    out.write("# Twemoji 15, https://github.com/jdecked/twemoji. Dibujos con licencia CC-BY 4.0. Lo arma tools/emojis.\n")
+    for codes, m in sorted(rows, key=lambda r: r[0]):
+        body = re.fullmatch(r'<svg [^>]*viewBox="0 0 36 36">(.*)</svg>\s*', t.extractfile(m.name).read().decode(), re.S).group(1)
+        assert "\n" not in body
+        # El selector fe0f es optativo al escribir, asi que no cuenta.
+        out.write("-".join(c for c in codes if c != "fe0f") + "|" + body + "\n")

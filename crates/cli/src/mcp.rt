@@ -173,7 +173,7 @@ fn tools() -> Vec<Json> {
             json!({"media": text("Sin el, lo que se oye en el video editado"), "words": yes("Agrega el tiempo de cada palabra")}), &[]),
         tool("suggest", "Proponer cortes", "Propone ediciones sin aplicarlas: con script elige la mejor toma de cada frase; sin el, busca silencios.", true,
             json!({"script": text("Ruta del guion en texto"), "min": number("Silencio minimo, 0.5 s"), "keep": number("Cuanto dejar, 0.2 s")}), &[]),
-        tool("edit", "Editar", "Aplica ediciones en orden: todas o ninguna. Con spec=true devuelve el formato; con undo=true deshace la ultima.", false,
+        tool("edit", "Editar", "Aplica ediciones en orden: cortes, apoyos, textos, graficas, subtitulos, logo, efectos y sonido. Todas o ninguna. Con spec=true devuelve el formato; con undo=true deshace la ultima.", false,
             json!({"edits": {"type": "array", "items": {"type": "object"}, "description": "Ediciones, cada una con op"},
                 "undo": yes("Deshace la ultima revision"), "spec": yes("Devuelve la guia del formato")}), &[]),
         tool("look", "Mirar", "Devuelve una imagen: un cuadro con at, o una hoja de cuadros con su hora.", true,

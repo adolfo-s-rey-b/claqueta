@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Pasa el modelo que separa a la persona del fondo a un formato sencillo, que lee crates/person.
+
+    tools/persona selfie_segmenter.tflite crates/person/src/model.txt
+
+El modelo es Selfie Segmentation, de Google (MediaPipe), con licencia Apache 2.0:
+https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite
+Necesita los paquetes de Python `numpy` y `tflite`.
+
+La primera parte tiene una operacion por linea: nombre, salida, entradas y medidas. La ultima linea son los pesos en
+base64, como numeros de 16 bits, en el orden en que se usan.
+"""
+import base64, hashlib, sys
+import numpy as np, tflite
+
+SUM = "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b"
+raw = open(sys.argv[1], "rb").read()
+if hashlib.sha256(raw).hexdigest() != SUM:
+    sys.exit("persona: el modelo no es el esperado")
+model = tflite.Model.GetRootAsModel(raw, 0)
+graph = model.Subgraphs(0)
+KINDS = {v: k for k, v in vars(tflite.BuiltinOperator).items() if not k.startswith("_")}
+half, lines, weights, names = {}, [], [], {}
+
+
+def use(t):
+    """El numero de un resultado, de 0 en adelante. El 0 es la imagen."""
+    return names.setdefault(t, len(names))
+
+
+def shape(t):
+    return [int(n) for n in graph.Tensors(t).ShapeAsNumpy()]
+
+
+def add(t):
+    data = half[t]
+    weights.append(data.reshape(-1))
+    return len(data.reshape(-1))
+
+
+use(graph.Inputs(0))
+for i in range(graph.OperatorsLength()):
+    op = graph.Operators(i)
+    code = model.OperatorCodes(op.OpcodeIndex())
+    kind = KINDS[max(code.BuiltinCode(), code.DeprecatedBuiltinCode())]
+    ins, out = [int(t) for t in op.InputsAsNumpy()], int(op.Outputs(0))
+    if kind == "DEQUANTIZE":
+        t = graph.Tensors(ins[0])
+        half[out] = np.frombuffer(model.Buffers(t.Buffer()).DataAsNumpy().tobytes(), "<f2").reshape(shape(ins[0]))
+        continue
+    options = op.BuiltinOptions()
+
+    def read(cls):
+        o = cls(); o.Init(options.Bytes, options.Pos); return o
+
+    h, w, c = shape(out)[1:]
+    if kind in ("CONV_2D", "DEPTHWISE_CONV_2D"):
+        o = read(tflite.Conv2DOptions if kind == "CONV_2D" else tflite.DepthwiseConv2DOptions)
+        assert o.FusedActivationFunction() == 0 and o.StrideW() == o.StrideH() and o.DilationHFactor() == 1
+        k = shape(ins[1])[1]
+        assert o.Padding() == 0 or k == 1
+        add(ins[1]); add(ins[2])
+        lines.append(["conv" if kind == "CONV_2D" else "deep", use(out), use(ins[0]), 0, h, w, c, k, o.StrideW()])
+    elif kind in ("RELU", "HARD_SWISH", "LOGISTIC"):
+        lines.append([{"RELU": "relu", "HARD_SWISH": "swish", "LOGISTIC": "sigmoid"}[kind], use(out), use(ins[0]), 0, h, w, c, 0, 0])
+    elif kind == "AVERAGE_POOL_2D":
+        assert (h, w) == (1, 1)
+        lines.append(["mean", use(out), use(ins[0]), 0, h, w, c, 0, 0])
+    elif kind in ("ADD", "MUL"):
+        a, b = (ins if shape(ins[0]) == shape(out) else ins[::-1])
+        lines.append(["add" if kind == "ADD" else "times", use(out), use(a), use(b), h, w, c, 0, 0])
+    elif kind == "RESIZE_BILINEAR":
+        o = read(tflite.ResizeBilinearOptions)
+        assert not o.AlignCorners() and shape(ins[0])[1] * 2 == h
+        lines.append(["double" if not o.HalfPixelCenters() else "doublehalf", use(out), use(ins[0]), 0, h, w, c, 0, 0])
+    elif kind == "CUSTOM":
+        assert code.CustomCode() == b"Convolution2DTransposeBias"
+        add(ins[1]); add(ins[2])
+        lines.append(["grow", use(out), use(ins[0]), 0, h, w, c, 2, 2])
+    else:
+        sys.exit(f"persona: operacion desconocida {kind}")
+with open(sys.argv[2], "w") as f:
+    f.write("# Selfie Segmentation, de Google (MediaPipe). Licencia Apache 2.0. Convertido con tools/persona.\n")
+    for line in lines:
+        f.write(" ".join(map(str, line)) + "\n")
+    f.write(base64.b64encode(np.concatenate(weights).astype("<f2").tobytes()).decode() + "\n")

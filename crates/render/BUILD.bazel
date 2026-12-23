@@ -7,6 +7,7 @@ rattle_library(
     deps = [
         "//crates/draw:claqueta_draw",
         "//crates/level:claqueta_level",
+        "//crates/person:claqueta_person",
         "//crates/plan:claqueta_plan",
         "//crates/store:claqueta_store",
         "//crates/sys:claqueta_sys",

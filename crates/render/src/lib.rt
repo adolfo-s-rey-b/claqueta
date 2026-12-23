@@ -3,8 +3,10 @@
 //! Del proyecto al archivo de video.
 
 mod audio;
+mod card;
 mod color;
 mod layers;
+mod matte;
 mod media;
 mod video;
 

@@ -5,7 +5,8 @@
 Put your footage, photos, script and ideas in a folder. An agent such as Claude Code or Codex uses Claqueta to cut, order,
 title, caption and export. If you don't like something, say so in plain words and it fixes that without starting over.
 
-> **First release.** It works end to end, but it has only been tested with synthetic video and speech, not yet with recordings of real people.
+> **Early release.** It works end to end. Tests use synthetic media, and it has been used on a single recording of real people: always review the
+> video before you publish it.
 
 You need x86-64 Linux with AVX2 and FFmpeg 5.1 or later. No GPU or root access is needed.
 
@@ -17,8 +18,8 @@ bash install.sh
 Then open your agent in the folder with your footage and ask for the video. See the [guide](docs/en/guide.md) and the
 [reference](docs/en/reference.md).
 
-It transcribes speech locally, picks the best take of each script line, removes silences and mistakes, adds captions, titles, figures, lists
-and photos, levels sound, ducks music, corrects color, and outputs vertical, horizontal and square versions of one project.
+It transcribes speech locally, picks the best take of each script line, removes silences and mistakes, adds captions, titles, figures, bar
+charts, emoji, photos and your logo, puts images behind the speaker, levels sound, ducks music, corrects color, and outputs vertical, horizontal and square versions of one project.
 
 ![Sample titles, figures, lists, photos and captions](docs/imagenes/muestra.jpg)
 

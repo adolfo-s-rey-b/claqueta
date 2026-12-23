@@ -2,10 +2,11 @@
 
 //! Textos y datos sobre el video. Todo se dibuja aqui, sin fuentes del sistema ni tarjeta grafica.
 
+mod effects;
 mod kinds;
 mod scene;
 mod text;
 
-pub use kinds::{Bubble, Caption, Graphic, bubbles, check, caption_marks, clock_marks, graphic_marks, progress_marks};
+pub use kinds::{Bubble, Caption, ENTERS, EXITS, Graphic, KINDS, SHAPES, bubbles, check, caption_marks, clock_marks, graphic_marks, progress_marks};
 pub use scene::{Box2, Mark, Painter};
-pub use text::{Brand, Face, Sprite, Theme, picture, round_mask, vector};
+pub use text::{Brand, COLORS, Face, Sprite, Theme, blend, check_color, lightness, picture, round_mask, vector};
