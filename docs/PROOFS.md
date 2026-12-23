@@ -15,6 +15,9 @@ Una prueba normal revisa unos ejemplos. Una demostración cubre todos los casos 
 | `timeline` | El cuadro del original que se pide a FFmpeg es justo el que dice la especificación | `source_frame` |
 | `plan` | Los tramos cubren todo el video una sola vez, sin huecos ni repeticiones | `pieces` (`Tiles`) |
 | `plan` | Ningún borde de clip cae dentro de un tramo, así que cada tramo muestra siempre lo mismo | `pieces` (`Whole`) |
+| `script` | Las pausas van en orden, no se tocan y ninguna es más corta que lo pedido | `pauses_ordered` |
+| `script` | Todo lo que cae dentro de una pausa está en silencio, según el límite de volumen elegido | `pauses_quiet` |
+| `script` | Al comparar con el guion, ninguna toma cuesta más que el guion entero ni empieza después de terminar | `step_bounded` |
 
 Estos módulos además terminan siempre, no fallan y no acceden a memoria ajena. Aplicar la misma operación a la pista de imagen y a
 la de voz las mueve igual, por lo que no se desfasan. Eso se sigue de los teoremas, pero aún no hay uno que lo diga para un proyecto entero.
@@ -27,6 +30,9 @@ la de voz las mueve igual, por lo que no se desfasan. Eso se sigue de los teorem
 
 - `store`, `render` y `cli`: leen el proyecto, eligen el clip visible y arman las órdenes. Antes de llamar a una función demostrada
   revisan lo que ella supone, pero nadie demuestra que lo hagan bien. Lo cubren las pruebas de `tests/`.
+- `script`: que la comparación encuentre siempre la toma con menos diferencias, y que no se salte ninguna pausa. La primera pide
+  razonar sobre todas las formas de alinear dos textos. Ambas se revisan con ejemplos.
+- `speech`: el límite de volumen de cada grabación, los tiempos de cada palabra y la elección de tomas. Son criterios, no verdades.
 - Todo lo que toca FFmpeg, archivos o procesos: Rattle no puede razonar sobre programas ajenos.
 - `rattle-libs` (JSON y procesos), que se compila sin demostraciones.
 - El compilador mismo y la traducción inicial del código. Ver el

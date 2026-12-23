@@ -65,6 +65,9 @@ pub fn import(dir: &str, p: &mut Project, path: &str, id: Option<String>) -> Res
         Some(id) => id,
         None => fresh_id(p, &full),
     };
+    if id.is_empty() || !id.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+        return Err("El nombre solo puede tener letras, numeros, - y _.".to_string());
+    }
     if p.media.iter().any(|m| m.id == id) {
         return Err(format!("Ya hay material llamado \"{id}\"."));
     }

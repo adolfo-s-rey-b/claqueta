@@ -15,8 +15,10 @@ Lo que abre programas o archivos queda en un módulo pequeño, porque no se pued
 | `crates/sys` | Abrir FFmpeg y otros programas | Listo |
 | `crates/store` | Proyecto, operaciones, historial y deshacer | Listo |
 | `crates/render` | Importar, producir tramos, mezclar audio y unir | Listo |
+| `crates/script` | Pausas y comparación con el guion | Listo |
+| `crates/speech` | Transcribir con whisper.cpp, ubicar palabras y proponer tomas | Listo |
 | `crates/cli` | Comandos que responden en JSON | Listo |
-| `script`, `captions`, `anim`, `raster`, `mcp` | Ver el [alcance](../decisions/0001-alcance.md) | Pendientes |
+| `captions`, `anim`, `raster`, `mcp` | Ver el [alcance](../decisions/0001-alcance.md) | Pendientes |
 
 ## De los originales al video
 
@@ -29,6 +31,14 @@ Lo que abre programas o archivos queda en un módulo pequeño, porque no se pued
 5. **Unir.** Los tramos se juntan sin volver a comprimir y se agrega el sonido.
 
 La caché reconoce un original por su ruta, tamaño y fecha, no por su contenido completo.
+
+## De la voz al texto
+
+whisper.cpp escribe lo que oye, pero ubica cada palabra con hasta 0,3 s de retraso. Claqueta mide aparte el volumen cada 10 ms, encuentra
+las pausas y pega a ellas el inicio y el final de cada frase. Los cortes caen así en silencio real. El límite entre voz y silencio se ajusta
+al ruido de cada grabación; si no hay diferencia clara, no se marcan pausas.
+
+El modelo no recibe el guion, para que escriba lo que se dijo y no lo que se debía decir.
 
 ## El clip
 

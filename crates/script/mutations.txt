@@ -1,0 +1,8 @@
+src/lib.rt	since = at + 1;	since = at;
+src/lib.rt	if !q {	if q {
+src/lib.rt	start: up.start, cost: up.cost + 1	start: up.start, cost: up.cost
+src/lib.rt	if up.word == x	if up.word != x
+src/lib.rt	diag = up;	diag = best;
+specs/Lib.antt	cond (eqb up.word x) diag.cost (suc diag.cost)	cond (eqb up.word x) (suc diag.cost) diag.cost
+specs/Lib.antt	(p.start + least ≤ p.end)	(p.start + least < p.end)
+specs/Lib.antt	((at < p.start) ⊎	((suc at < p.start) ⊎

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Descarga un modelo de voz de whisper.cpp y comprueba que sea el esperado.
+#   tools/models [turbo|small] [CARPETA]
+# turbo: 574 MB, el que se usa por defecto. small: 190 MB, mas rapido y con mas errores.
+set -euo pipefail
+case "${1:-turbo}" in
+  turbo) file=ggml-large-v3-turbo-q5_0.bin; sum=394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 ;;
+  small) file=ggml-small-q5_1.bin; sum=ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb ;;
+  *) echo "models: hay turbo y small" >&2; exit 1 ;;
+esac
+dir=${2:-${CLAQUETA_MODELS:-$HOME/.local/share/claqueta/models}}
+mkdir -p "$dir"
+if [ ! -f "$dir/$file" ]; then
+  trap 'rm -f "$dir/$file.parte"' EXIT
+  curl -fL --retry 3 -o "$dir/$file.parte" "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$file"
+  echo "$sum  $dir/$file.parte" | sha256sum -c --status || { echo "models: la descarga no coincide" >&2; exit 1; }
+  mv "$dir/$file.parte" "$dir/$file"
+fi
+echo "$dir/$file"

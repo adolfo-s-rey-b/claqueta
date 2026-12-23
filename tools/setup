@@ -48,4 +48,5 @@ if [ ! -f "$tool/dev/rattle-libs/MODULE.bazel" ]; then
   git -C "$tool/dev/rattle-libs" checkout -q "$libs_commit"
 fi
 docker build -q --build-arg "UID=$(id -u)" --build-arg "GID=$(id -g)" -t claqueta-dev "$here/toolchain"
+"$here/models" small "$tool/models" > /dev/null    # el modelo pequeno basta para las pruebas
 echo "Listo. La primera construccion necesita internet: tools/dev --red bazel build //..."

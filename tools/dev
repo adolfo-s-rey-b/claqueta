@@ -20,10 +20,11 @@ esac
 ln -sfn /toolchain/rattle "$root/.rattle"
 ln -sfn /toolchain/rattle-libs "$root/.rattle-libs"
 if ! docker container inspect "$name" > /dev/null 2>&1; then
-  mkdir -p "$tool/home"
+  mkdir -p "$tool/home" "$tool/models"
   docker run -d --init --name "$name" --memory "$memory" --memory-swap "$memory" \
     --cap-drop ALL --security-opt no-new-privileges \
     -v "$root:/work" -v "$tool/dev:/toolchain" -v "$tool/home:/home/dev" \
+    -v "$tool/models:/models:ro" -e CLAQUETA_MODELS=/models \
     claqueta-dev sleep infinity > /dev/null
   docker network disconnect bridge "$name"
 fi

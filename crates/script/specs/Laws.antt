@@ -1,0 +1,81 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, inl, inr, leb, ltb, refl, true, ℕ, ⊤,
+    ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.claqueta_script.types use Cell, Pause
+from Rattle.claqueta_script.specs use AllQuiet, Bounded, Ordered, Quiet, best, cheaper, pauses, step
+
+pub ordered_from : (least a b : ℕ) (ps : List Pause) → a ≤ b → Ordered least b ps → Ordered least a ps
+ordered_from least a b [] h o = _
+ordered_from least a b (p ∷ rest) h o = (omega (h, o.0), o.1, o.2)
+
+ordered_close : (least since at : ℕ) (b : Bool) (ps : List Pause) → leb least (at - since) ≡ b → 0 < least →
+  since ≤ at → Ordered least (suc at) ps →
+  Ordered least since (cond b (record { start = since; end = at } ∷ ps) ps)
+ordered_close least since at true ps e l h o = (omega, grind, o)
+ordered_close least since at false ps e l h o = ordered_from least since (suc at) ps omega o
+
+-- Las pausas van en orden, no se tocan y ninguna es mas corta que lo pedido.
+pub pauses_ordered : (least since at : ℕ) (qs : List Bool) → 0 < least → since ≤ at →
+  Ordered least since (pauses least since at qs)
+pauses_ordered least since at [] l h =
+  ordered_end (leb least (at - since)) refl
+  where
+    ordered_end : (b : Bool) → leb least (at - since) ≡ b →
+      Ordered least since (cond b (record { start = since; end = at } ∷ []) [])
+    ordered_end true e = (omega, grind, _)
+    ordered_end false e = _
+pauses_ordered least since at (true ∷ rest) l h = pauses_ordered least since (suc at) rest l omega
+pauses_ordered least since at (false ∷ rest) l h =
+  ordered_close least since at (leb least (at - since)) _ refl l h
+    (pauses_ordered least (suc at) (suc at) rest l omega)
+
+quiet_past : (p : Pause) (at : ℕ) (qs : List Bool) → p.end ≤ at → Quiet p at qs
+quiet_past p at [] h = h
+quiet_past p at (q ∷ rest) h = (inr (inl h), quiet_past p (suc at) rest omega)
+
+quiet_true : (ps : List Pause) (at : ℕ) (qs : List Bool) → AllQuiet ps (suc at) qs → AllQuiet ps at (true ∷ qs)
+quiet_true [] at qs a = _
+quiet_true (p ∷ rest) at qs a = ((inr (inr refl), a.0), quiet_true rest at qs a.1)
+
+quiet_later : (least from : ℕ) (ps : List Pause) (at : ℕ) (q : Bool) (qs : List Bool) → at < from →
+  Ordered least from ps → AllQuiet ps (suc at) qs → AllQuiet ps at (q ∷ qs)
+quiet_later least from [] at q qs h o a = _
+quiet_later least from (p ∷ rest) at q qs h o a =
+  ((inl (omega (h, o.0)), a.0), quiet_later least (suc p.end) rest at q qs (omega (h, o.0, o.1)) o.2 a.1)
+
+quiet_close : (b : Bool) (since at : ℕ) (ps : List Pause) (qs : List Bool) → AllQuiet ps at qs →
+  AllQuiet (cond b (record { start = since; end = at } ∷ ps) ps) at qs
+quiet_close true since at ps qs a = (quiet_past _ at qs omega, a)
+quiet_close false since at ps qs a = a
+
+-- Todo lo que cae dentro de una pausa esta en silencio: cortar ahi no se come ninguna palabra.
+pub pauses_quiet : (least since at : ℕ) (qs : List Bool) → 0 < least → AllQuiet (pauses least since at qs) at qs
+pauses_quiet least since at [] l = quiet_end (leb least (at - since))
+  where
+    quiet_end : (b : Bool) → AllQuiet (cond b (record { start = since; end = at } ∷ []) []) at []
+    quiet_end true = (omega, _)
+    quiet_end false = _
+pauses_quiet least since at (true ∷ rest) l = quiet_true _ at rest (pauses_quiet least since (suc at) rest l)
+pauses_quiet least since at (false ∷ rest) l =
+  quiet_close (leb least (at - since)) since at _ (false ∷ rest)
+    (quiet_later least (suc at) _ at false rest omega
+      (pauses_ordered least (suc at) (suc at) rest l omega)
+      (pauses_quiet least (suc at) (suc at) rest l))
+
+pub best_bounded : (x bound col : ℕ) (diag last up : Cell) →
+  diag.cost ≤ bound → last.cost ≤ suc bound → diag.start ≤ col → last.start ≤ col → up.start ≤ suc col →
+  ((best x diag last up).cost ≤ suc bound) × ((best x diag last up).start ≤ suc col)
+best_bounded x bound col diag last up a b c d e = (grind, grind)
+
+-- Cada palabra del guion agrega como mucho un cambio, y ninguna toma empieza despues de terminar.
+pub step_bounded : (x bound col : ℕ) (diag last : Cell) (row : List Cell) →
+  diag.cost ≤ bound → last.cost ≤ suc bound → diag.start ≤ col → last.start ≤ col →
+  Bounded bound (suc col) row → Bounded (suc bound) (suc col) (step x diag last row)
+step_bounded x bound col diag last [] a b c d r = _
+step_bounded x bound col diag last (up ∷ rest) a b c d r =
+  ((best_bounded x bound col diag last up a b c d r.1).0,
+   (best_bounded x bound col diag last up a b c d r.1).1,
+   step_bounded x bound (suc col) up (best x diag last up) rest r.0
+     (best_bounded x bound col diag last up a b c d r.1).0 r.1
+     (best_bounded x bound col diag last up a b c d r.1).1 r.2)

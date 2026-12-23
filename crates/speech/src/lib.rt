@@ -1,0 +1,205 @@
+#![dialect(Rust)]
+
+//! Lo que se dice: transcribir, encontrar pausas y comparar con el guion.
+
+mod compare;
+mod hear;
+mod levels;
+
+pub use compare::{Comparison, compare};
+pub use hear::{Transcript, Word, load, transcribe};
+pub use levels::{Sound, listen};
+
+use claqueta_store::Project;
+use rattle_json::Serde;
+
+/// Una pausa asi de larga separa dos frases.
+const BREATH: f64 = 0.35;
+
+#[derive(Serde, Clone)]
+pub struct Phrase {
+    pub from: f64,
+    pub to: f64,
+    pub text: String,
+}
+
+pub(crate) fn round(x: f64) -> f64 {
+    (x * 1000.0 + 0.5).floor() / 1000.0
+}
+
+/// Minusculas, sin tildes ni signos, para comparar palabras.
+pub(crate) fn plain(word: &str) -> String {
+    let mut out = String::new();
+    for c in word.to_lowercase().chars() {
+        let c = match c {
+            'á' | 'à' | 'â' | 'ã' => 'a',
+            'é' | 'è' | 'ê' => 'e',
+            'í' | 'ì' | 'î' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            c => c,
+        };
+        if c.is_alphanumeric() || c == '%' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn ends_sentence(word: &str) -> bool {
+    word.ends_with('.') || word.ends_with('?') || word.ends_with('!') || word.ends_with('…')
+}
+
+/// Junta las palabras en frases, separadas por punto o por una pausa.
+pub fn phrases(words: &[Word]) -> Vec<Phrase> {
+    let mut done: Vec<Phrase> = Vec::new();
+    let mut open = false;
+    for w in words {
+        let gap = done.last().map(|p| w.from - p.to).unwrap_or(0.0);
+        if open && gap < BREATH && gap > -0.001 {
+            if let Some(p) = done.last_mut() {
+                p.text.push(' ');
+                p.text.push_str(&w.text);
+                p.to = w.to;
+            }
+        } else {
+            done.push(Phrase { from: w.from, to: w.to, text: w.text.clone() });
+        }
+        open = !ends_sentence(&w.text);
+    }
+    done
+}
+
+#[derive(Serde)]
+pub struct Repeat {
+    pub first: Phrase,
+    pub again: Phrase,
+}
+
+/// Frases que vuelven a empezar igual poco despues: casi siempre la primera fue un error.
+pub fn repeats(all: &[Phrase]) -> Vec<Repeat> {
+    let mut found = Vec::new();
+    for i in 0..all.len() {
+        let one: Vec<String> = all[i].text.split_whitespace().map(plain).collect();
+        for j in i + 1..all.len() {
+            if j > i + 3 {
+                break;
+            }
+            let two: Vec<String> = all[j].text.split_whitespace().map(plain).collect();
+            let same = one.iter().zip(two.iter()).take_while(|(a, b)| a == b).count();
+            if same >= 3 {
+                found.push(Repeat { first: all[i].clone(), again: all[j].clone() });
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// Muletillas que no significan nada. "Este" y "bueno" si pueden significar, asi que no se marcan.
+pub fn fillers(words: &[Word]) -> Vec<Phrase> {
+    let known = ["eh", "ehh", "em", "ehm", "mm", "mmm", "hmm", "ah", "ahm", "um", "uh"];
+    let mut found = Vec::new();
+    for w in words {
+        let bare = plain(&w.text);
+        if known.iter().any(|k| *k == bare.as_str()) {
+            found.push(Phrase { from: w.from, to: w.to, text: w.text.clone() });
+        }
+    }
+    found
+}
+
+/// Un trozo de original que suena en la pista principal, en segundos.
+struct Heard {
+    media: String,
+    at: f64,
+    from: f64,
+    to: f64,
+    speed: f64,
+}
+
+fn heard(p: &Project) -> Vec<Heard> {
+    let mut all = Vec::new();
+    if let Some(track) = p.audio.first() {
+        for c in track.clips.iter() {
+            let speed = c.num as f64 / c.den as f64;
+            let from = p.seconds(c.origin) + p.seconds(c.skip) * speed;
+            all.push(Heard {
+                media: p.items[c.item as usize].media.clone(),
+                at: p.seconds(c.start),
+                from,
+                to: from + p.seconds(c.len) * speed,
+                speed,
+            });
+        }
+    }
+    all
+}
+
+/// Lo que se oye en el video editado, con los tiempos del video.
+pub fn spoken(dir: &str, p: &Project) -> Result<Vec<Word>, String> {
+    let mut known: Vec<(String, Vec<Word>)> = Vec::new();
+    let mut all = Vec::new();
+    for h in heard(p).iter() {
+        if !known.iter().any(|(id, _)| *id == h.media) {
+            let words = match load(dir, &h.media)? {
+                Some(t) => t.words,
+                None => Vec::new(),
+            };
+            known.push((h.media.clone(), words));
+        }
+        for (id, words) in known.iter() {
+            if *id != h.media {
+                continue;
+            }
+            for w in words.iter() {
+                let middle = (w.from + w.to) / 2.0;
+                if h.from <= middle && middle < h.to {
+                    let from = if w.from > h.from { w.from } else { h.from };
+                    let to = if w.to < h.to { w.to } else { h.to };
+                    all.push(Word {
+                        text: w.text.clone(),
+                        from: round(h.at + (from - h.from) / h.speed),
+                        to: round(h.at + (to - h.from) / h.speed),
+                    });
+                }
+            }
+        }
+    }
+    Ok(all)
+}
+
+/// Silencios del video editado que duran al menos `least`, ya recortados para dejar `keep` de aire.
+pub fn silences(dir: &str, p: &Project, least: f64, keep: f64) -> Result<Vec<(f64, f64)>, String> {
+    let mut known: Vec<(String, Sound)> = Vec::new();
+    let mut open: Vec<(f64, f64)> = Vec::new();
+    for h in heard(p).iter() {
+        if !known.iter().any(|(id, _)| *id == h.media) {
+            known.push((h.media.clone(), listen(dir, p, &h.media)?));
+        }
+        for (id, sound) in known.iter() {
+            if *id != h.media {
+                continue;
+            }
+            for (a, b) in sound.pauses.iter() {
+                let from = if *a > h.from { *a } else { h.from };
+                let to = if *b < h.to { *b } else { h.to };
+                if from < to {
+                    let one = (h.at + (from - h.from) / h.speed, h.at + (to - h.from) / h.speed);
+                    // Una pausa que sigue en el clip de al lado es una sola.
+                    match open.last_mut() {
+                        Some(last) if one.0 - last.1 < 0.02 => last.1 = one.1,
+                        _ => open.push(one),
+                    }
+                }
+            }
+        }
+    }
+    let mut cuts = Vec::new();
+    for (a, b) in open.iter() {
+        if b - a >= least && b - a > keep + 0.05 {
+            cuts.push((round(a + keep / 2.0), round(b - keep / 2.0)));
+        }
+    }
+    Ok(cuts)
+}

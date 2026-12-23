@@ -1,0 +1,228 @@
+//! Compara lo grabado con el guion y propone que tomas usar.
+
+use crate::{Phrase, Transcript, Word, phrases, plain, round};
+use claqueta_script::{Cell, step};
+use claqueta_store::Edit;
+use rattle_json::Serde;
+
+/// Aire que se deja antes y despues de cada toma, si lo hay.
+const LEAD: f64 = 0.08;
+const TAIL: f64 = 0.14;
+/// Una pausa mas larga que esta, entre dos frases de la misma toma, se recorta.
+const LONGEST: f64 = 0.45;
+
+#[derive(Serde, Clone)]
+pub struct Take {
+    pub media: String,
+    pub from: f64,
+    pub to: f64,
+    /// Palabras cambiadas, omitidas o agregadas frente al guion.
+    pub changes: u64,
+    pub said: String,
+}
+
+/// Una toma y las palabras de la transcripcion que ocupa, sin incluir `end`.
+#[derive(Clone)]
+struct Found {
+    take: Take,
+    first: usize,
+    end: usize,
+}
+
+#[derive(Serde)]
+pub struct Line {
+    pub script: String,
+    /// La toma propuesta, contando desde 0. No hay si la frase no se grabo.
+    pub chosen: Option<usize>,
+    pub takes: Vec<Take>,
+}
+
+#[derive(Serde)]
+pub struct Extra {
+    pub media: String,
+    pub said: Vec<Phrase>,
+}
+
+#[derive(Serde)]
+pub struct Comparison {
+    pub lines: Vec<Line>,
+    pub missing: Vec<String>,
+    /// Lo que se dijo y no esta en ninguna toma del guion.
+    pub extra: Vec<Extra>,
+    /// Ediciones listas para `apply`.
+    pub edits: Vec<Edit>,
+}
+
+/// Las frases del guion. Se saltan los titulos con # y las indicaciones entre corchetes.
+fn sentences(script: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    for line in script.lines() {
+        let line = line.trim();
+        if line.starts_with('#') {
+            continue;
+        }
+        let mut open = String::new();
+        let mut inside = false;
+        for c in line.chars() {
+            match c {
+                '[' => inside = true,
+                ']' => inside = false,
+                c if !inside => open.push(c),
+                _ => {}
+            }
+        }
+        let mut one = String::new();
+        for word in open.split_whitespace() {
+            if !one.is_empty() {
+                one.push(' ');
+            }
+            one.push_str(word);
+            if crate::ends_sentence(word) {
+                all.push(one);
+                one = String::new();
+            }
+        }
+        all.push(one);
+    }
+    all.into_iter().filter(|s| s.chars().any(|c| c.is_alphanumeric())).collect()
+}
+
+/// Da un numero a cada palabra distinta.
+fn number(known: &mut Vec<String>, word: &str) -> u32 {
+    let bare = plain(word);
+    for (i, k) in known.iter().enumerate() {
+        if *k == bare {
+            return i as u32;
+        }
+    }
+    known.push(bare);
+    (known.len() - 1) as u32
+}
+
+/// Todas las veces que se dijo la frase, de la mas fiel a la menos. No se pisan entre ellas.
+fn takes(line: &[u32], t: &Transcript, said: &[u32]) -> Vec<Found> {
+    let mut row: Vec<Cell> = said.iter().enumerate()
+        .map(|(i, w)| Cell { word: *w, start: i as u64 + 1, cost: 0 }).collect();
+    let mut bound = 0;
+    for x in line {
+        let above = Cell { word: 0, start: 0, cost: bound };
+        let left = Cell { word: 0, start: 0, cost: bound + 1 };
+        row = step(*x, above, left, &row, bound);
+        bound += 1;
+    }
+    let most = if line.len() < 3 { 0 } else { (line.len() * 2 / 5) as u64 };
+    let mut ends: Vec<usize> = (0..row.len()).filter(|j| row[*j].cost <= most && row[*j].start as usize <= *j).collect();
+    ends.sort_by_key(|j| row[*j].cost);
+    let mut found: Vec<Found> = Vec::new();
+    for j in ends {
+        let first = row[j].start as usize;
+        if found.iter().any(|f| first < f.end && f.first <= j) {
+            continue;
+        }
+        let words = &t.words[first..j + 1];
+        let text: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+        let (from, to) = air(&t.words, first, j + 1);
+        let take = Take { media: t.media.clone(), from, to, changes: row[j].cost, said: text.join(" ") };
+        found.push(Found { take, first, end: j + 1 });
+    }
+    found
+}
+
+/// Los tiempos de unas palabras, con un poco de aire que no toca a las vecinas.
+fn air(words: &[Word], first: usize, end: usize) -> (f64, f64) {
+    let before = if first > 0 { words[first - 1].to } else { 0.0 };
+    let from = words[first].from - LEAD;
+    let to = words[end - 1].to + TAIL;
+    let after = if end < words.len() { words[end].from } else { to };
+    (round(if from < before { before } else { from }), round(if to > after { after } else { to }))
+}
+
+pub fn compare(script: &str, heard: &[Transcript]) -> Result<Comparison, String> {
+    let script = sentences(script);
+    if script.is_empty() {
+        return Err("El guion no tiene frases.".to_string());
+    }
+    let mut known = Vec::new();
+    let said: Vec<Vec<u32>> = heard.iter()
+        .map(|t| t.words.iter().map(|w| number(&mut known, &w.text)).collect()).collect();
+    let mut used: Vec<Vec<bool>> = heard.iter().map(|t| vec![false; t.words.len()]).collect();
+    let mut found: Vec<(String, u64, Vec<Found>)> = Vec::new();
+    for text in script {
+        let line: Vec<u32> = text.split_whitespace().filter(|w| !plain(w).is_empty())
+            .map(|w| number(&mut known, w)).collect();
+        if line.len() > 1000 {
+            return Err(format!("Una frase del guion es demasiado larga: {}...", text.chars().take(60).collect::<String>()));
+        }
+        let mut all: Vec<Found> = Vec::new();
+        for (i, t) in heard.iter().enumerate() {
+            all.extend(takes(&line, t, &said[i]));
+        }
+        all.sort_by(|a, b| a.take.media.cmp(&b.take.media).then(a.first.cmp(&b.first)));
+        found.push((text, line.len() as u64, all));
+    }
+    // Si dos frases del guion se parecen, cada trozo grabado es de la que mejor le va.
+    let claims: Vec<(usize, u64, Found)> = found.iter().enumerate()
+        .flat_map(|(i, (_, size, all))| all.iter().map(move |f| (i, *size, f.clone()))).collect();
+    let mut lines = Vec::new();
+    let mut missing = Vec::new();
+    let mut plan: Vec<Found> = Vec::new();
+    for (n, (text, size, all)) in found.into_iter().enumerate() {
+        let all: Vec<Found> = all.into_iter().filter(|f| !claims.iter().any(|(other, their_size, theirs)|
+            *other != n && theirs.take.media == f.take.media && theirs.first < f.end && f.first < theirs.end
+                && theirs.take.changes * size < f.take.changes * *their_size)).collect();
+        for (i, t) in heard.iter().enumerate() {
+            for f in all.iter().filter(|f| f.take.media == t.media) {
+                for w in f.first..f.end {
+                    used[i][w] = true;
+                }
+            }
+        }
+        // La mas fiel; entre iguales, la ultima, que suele ser la buena.
+        let mut chosen: Option<usize> = None;
+        for (i, one) in all.iter().enumerate() {
+            if chosen.map(|c| one.take.changes <= all[c].take.changes).unwrap_or(true) {
+                chosen = Some(i);
+            }
+        }
+        match chosen {
+            Some(c) => plan.push(all[c].clone()),
+            None => missing.push(text.clone()),
+        }
+        lines.push(Line { script: text, chosen, takes: all.into_iter().map(|f| f.take).collect() });
+    }
+    let mut extra = Vec::new();
+    for (i, t) in heard.iter().enumerate() {
+        let mut rest: Vec<Phrase> = Vec::new();
+        let mut group: Vec<Word> = Vec::new();
+        for (w, word) in t.words.iter().enumerate() {
+            if used[i][w] {
+                rest.extend(phrases(&group));
+                group.clear();
+            } else {
+                group.push(word.clone());
+            }
+        }
+        rest.extend(phrases(&group));
+        if !rest.is_empty() {
+            extra.push(Extra { media: t.media.clone(), said: rest });
+        }
+    }
+    Ok(Comparison { lines, missing, extra, edits: join(&plan) })
+}
+
+/// Une las tomas seguidas: si no hay pausa larga entre ellas, no hace falta cortar.
+fn join(plan: &[Found]) -> Vec<Edit> {
+    let mut runs: Vec<Found> = Vec::new();
+    for next in plan {
+        match runs.last_mut() {
+            Some(last) if last.take.media == next.take.media && last.end == next.first
+                && next.take.from - last.take.to < LONGEST - LEAD - TAIL =>
+            {
+                last.take.to = next.take.to;
+                last.end = next.end;
+            }
+            _ => runs.push(next.clone()),
+        }
+    }
+    runs.iter().map(|r| Edit::append(&r.take.media, r.take.from, r.take.to)).collect()
+}

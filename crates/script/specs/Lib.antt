@@ -1,0 +1,45 @@
+pub mod Laws
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, ltb, true, ℕ, ⊤, ◌+◌, ◌++◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.claqueta_script.types use Cell, Pause
+
+-- Agrega a `rest` la pausa abierta en `since` y cerrada en `at`, si dura lo suficiente.
+abbrev pub close : (least since at : ℕ) → List Pause → List Pause
+close least since at rest = cond (leb least (at - since)) (record { start = since; end = at } ∷ rest) rest
+
+abbrev pub pauses : (least since at : ℕ) → List Bool → List Pause
+pauses least since at [] = close least since at []
+pauses least since at (q ∷ rest) =
+  cond q (pauses least since (suc at) rest) (close least since at (pauses least (suc at) (suc at) rest))
+
+-- Toda ventana que cae dentro de la pausa esta en silencio. `at` es la posicion de la primera de la lista.
+abbrev pub Quiet : Pause → ℕ → List Bool → Type 0
+Quiet p at [] = p.end ≤ at
+Quiet p at (q ∷ rest) = ((at < p.start) ⊎ (p.end ≤ at) ⊎ (q ≡ true)) × Quiet p (suc at) rest
+
+abbrev pub AllQuiet : List Pause → ℕ → List Bool → Type 0
+AllQuiet [] at qs = ⊤
+AllQuiet (p ∷ rest) at qs = Quiet p at qs × AllQuiet rest at qs
+
+-- Las pausas van en orden desde `from`, sin tocarse, y duran al menos `least`.
+abbrev pub Ordered : (least from : ℕ) → List Pause → Type 0
+Ordered _ _ [] = ⊤
+Ordered least from (p ∷ rest) = (from ≤ p.start) × (p.start + least ≤ p.end) × Ordered least (suc p.end) rest
+
+abbrev pub cheaper : Cell → Cell → Cell
+cheaper a b = cond (ltb (suc a.cost) b.cost) (record { word = b.word; start = a.start; cost = suc a.cost }) b
+
+abbrev pub best : (x : ℕ) (diag last up : Cell) → Cell
+best x diag last up = cheaper last (cheaper up (record {
+  word = up.word; start = diag.start; cost = cond (eqb up.word x) diag.cost (suc diag.cost) }))
+
+abbrev pub step : ℕ → (diag last : Cell) → List Cell → List Cell
+step x diag last [] = []
+step x diag last (up ∷ rest) = best x diag last up ∷ step x up (best x diag last up) rest
+
+-- Ninguna toma cuesta mas que el guion ni empieza despues de terminar.
+abbrev pub Bounded : (bound col : ℕ) → List Cell → Type 0
+Bounded _ _ [] = ⊤
+Bounded bound col (c ∷ rest) = (c.cost ≤ bound) × (c.start ≤ col) × Bounded bound (suc col) rest

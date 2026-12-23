@@ -7,6 +7,8 @@ Built with, but not containing the source of:
   https://github.com/anthropics/rattle
 - rattle-libs (json, serde, process), Apache License 2.0 or MIT
   https://github.com/johnpyp/rattle-libs
+- whisper.cpp and the Whisper models run as a separate program, MIT
+  https://github.com/ggml-org/whisper.cpp
 - FFmpeg runs as a separate program under its own license (LGPL or GPL)
   https://ffmpeg.org
 

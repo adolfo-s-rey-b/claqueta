@@ -23,6 +23,21 @@ pub struct Edit {
     pub volume_db: Option<f64>,
 }
 
+impl Edit {
+    fn blank(op: &str) -> Edit {
+        Edit { op: op.to_string(), media: None, at: None, from: None, to: None, length: None, speed: None, fit: None,
+            focus_x: None, focus_y: None, volume_db: None }
+    }
+
+    pub fn append(media: &str, from: f64, to: f64) -> Edit {
+        Edit { media: Some(media.to_string()), from: Some(from), to: Some(to), ..Edit::blank("append") }
+    }
+
+    pub fn remove(from: f64, to: f64) -> Edit {
+        Edit { from: Some(from), to: Some(to), ..Edit::blank("remove") }
+    }
+}
+
 #[derive(Serde)]
 pub struct Report {
     pub applied: u64,

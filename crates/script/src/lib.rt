@@ -1,0 +1,77 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Encuentra las pausas de una grabacion y compara lo dicho con el guion.
+
+ghost { from Prim.Native.Nat use suc };
+
+/// Un silencio, en ventanas: desde `start`, sin incluir `end`.
+#[derive(Clone, Copy)]
+pub struct Pause {
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Las pausas de al menos `least` ventanas. Cada ventana dice si esta en silencio.
+pub fn pauses(quiet: &[bool], least: u64) -> Vec<Pause>
+    requires some { 0 < least }
+    ensures exact { result ≡ specs.pauses least 0 0 quiet.now }
+{
+    let mut done = Vec::new();
+    let mut since = 0;
+    let mut at = 0;
+    for &q in quiet {
+        if !q {
+            if at - since >= least {
+                done.push(Pause { start: since, end: at });
+            }
+            since = at + 1;
+        }
+        at = at + 1;
+    }
+    if at - since >= least {
+        done.push(Pause { start: since, end: at });
+    }
+    done
+}
+
+/// La mejor forma de decir el guion que termina en una palabra de la grabacion.
+#[derive(Clone, Copy)]
+pub struct Cell {
+    /// La palabra dicha.
+    pub word: u32,
+    /// Donde empieza la toma.
+    pub start: u64,
+    /// Palabras cambiadas, omitidas o agregadas.
+    pub cost: u64,
+}
+
+/// Agrega la palabra `x` del guion. `above` y `left` son la columna anterior a la primera, antes y despues de agregarla.
+pub fn step(x: u32, above: Cell, left: Cell, row: &[Cell], bound: u64) -> Vec<Cell>
+    requires small { bound < 65536 }
+    requires edge { (above.cost ≤ bound) × (left.cost ≤ suc bound) × (above.start ≤ 0) × (left.start ≤ 0) }
+    requires fits { specs.Bounded bound 1 row.now }
+    ensures exact { result ≡ specs.step x above left row.now }
+    ensures fits { specs.Bounded (suc bound) 1 result }
+{
+    let mut done = Vec::new();
+    let mut diag = above;
+    let mut last = left;
+    for &up in row {
+        let mut best = Cell {
+            word: up.word,
+            start: diag.start,
+            cost: if up.word == x { diag.cost } else { diag.cost + 1 },
+        };
+        if up.cost + 1 < best.cost {
+            best = Cell { word: up.word, start: up.start, cost: up.cost + 1 };
+        }
+        if last.cost + 1 < best.cost {
+            best = Cell { word: up.word, start: last.start, cost: last.cost + 1 };
+        }
+        done.push(best);
+        diag = up;
+        last = best;
+    }
+    done
+}
