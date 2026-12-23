@@ -34,6 +34,7 @@ tiempos siguientes ya cuentan con el hueco cerrado.
 | `delete` | `at`, `track` | Quita un apoyo, un sonido o un texto sin mover lo demás |
 | `graphic` | `at`, `length`, `kind` | Pone un texto o un dato. Ver abajo |
 | `captions` | `style` | Enciende los subtítulos. `none` los quita |
+| `logo` | `media` | Deja el logo fijo en todo el video. Con `"show": false` se quita |
 | `progress` | `show` | Barra de avance arriba |
 | `loudness` | `target` | Volumen final en LUFS. Es -14 si no se indica; `0` lo deja como salga |
 | `roll` | `at`, `seconds` | Mueve el corte de la imagen que está en `at`, sin tocar la voz |
@@ -43,12 +44,18 @@ tiempos siguientes ya cuentan con el hueco cerrado.
 Los clips aceptan, igual que `set`:
 
 - `speed`: de 0.1 a 20. No se puede cambiar después con `set`.
-- `fit`: `fill` llena el cuadro y recorta; `fit` muestra todo con bordes.
+- `fit`: `fill` llena el cuadro y recorta; `fit` muestra todo con bordes negros; `blur`, con la misma imagen borrosa detrás.
 - `focus_x` y `focus_y`: qué punto del original queda en el centro del recorte, de 0 a 1. Si la cara está en 0.4, `focus_x` 0.4 la centra y uno
   mayor la deja a la izquierda, con espacio libre a la derecha.
 - `zoom` y `zoom_to`: acercamiento al empezar y al terminar, de 1 a 4. Solo `zoom` lo deja quieto.
+- `focus_x_to` y `focus_y_to`: a dónde llega el recorte al final del clip. Con `focus_y` 0 y `focus_y_to` 1, una página larga se recorre de
+  arriba abajo.
+- `blur`: desenfoque, de 0 a 1.
+- `look`: `mono` es blanco y negro; `retro` agrega bordes de color y líneas de pantalla; `none` lo quita.
+- `cutout`: con `true` deja solo a las personas y vuelve transparente el fondo. Ver abajo.
+- `logo`: el logo sobre ese clip. `none` lo esconde, un color lo pinta y `auto` lo deja como en el resto.
 - `volume_db`: de -60 a 20.
-- `transition`: `cut`, `fade`, `slide`, `zoom` o `flash`, desde el clip anterior. `transition_seconds` es 0.4 si no se indica.
+- `transition`: `cut`, `fade`, `slide`, `up`, `zoom`, `flash` o `whip` (barrido borroso), desde el clip anterior. `transition_seconds` es 0.4 si no se indica.
   No cambia la duración: usa lo grabado antes y después del corte.
 
 ## Sonido
@@ -57,6 +64,7 @@ El video sale a -14 LUFS, el volumen habitual de las redes, con los picos contro
 
 - `even`: lleva la grabación a un volumen común. Viene encendido en la voz y en la música.
 - `duck`: baja mientras alguien habla y vuelve en las pausas. Viene encendido en la música, que además empieza en `volume_db` -10.
+- `fade_in` y `fade_out`: segundos que tarda el sonido en entrar y en irse. Sirven para que la música no termine de golpe.
 - `clean`: quita el ruido parejo, como el de un ventilador. Viene apagado. No quita eco, voces ajenas ni el zumbido eléctrico.
 
 `roll` hace que la imagen cambie antes o después que la voz. Con `"seconds": 0.4` cambia 0,4 s más tarde.
@@ -96,7 +104,36 @@ Una foto dura 3 segundos o lo que diga `length`. Sirven JPG, PNG, WebP y SVG. Co
 {"op": "overlay", "media": "grafica", "at": 12, "length": 4, "width": 0.8, "y": 0.35, "radius": 0.05, "enter": "slide"}
 ```
 
-`x` y `y` son el centro, de 0 a 1. `radius` redondea las esquinas. `enter` puede ser `none`, `fade` o `slide`.
+- `x` y `y` son el centro, de 0 a 1. `radius` redondea las esquinas.
+- `height` recorta el recuadro a ese alto. Con `width` 1 y `height` 0.334, tres apoyos en `y` 0.167, 0.5 y 0.833 dividen la pantalla en franjas.
+- `border` pone un marco de color y `angle` lo inclina, en grados.
+- `enter` es la entrada: `none`, `fade`, `slide`, `rise` (sube), `grow` (crece) o `blur` (llega borroso). `exit` es la salida: `none`, `fade`, `drop`
+  (cae) o `slide`.
+
+## Fondos dibujados
+
+`card` y `shade` no se importan: se usan como `media` en `append` y en `overlay`.
+
+```json
+{"op": "append", "media": "card", "style": "blocks", "color": "accent", "length": 3}
+{"op": "overlay", "media": "shade", "style": "top", "color": "primary", "at": 0, "length": 8}
+```
+
+- `card` llena la pantalla de color. `style`: `plain`, `gradient` o `blocks`. Sirve para poner datos, separar temas o cerrar con el logo.
+- `shade` oscurece o tiñe un borde para que se lea lo que va encima. `style`: `top` o `bottom`.
+
+## Persona y fondo
+
+- `"behind": true` en un apoyo lo pone detrás de las personas de la imagen principal.
+- `"cutout": true` en un clip deja solo a las personas, para ponerlas sobre otra imagen o una tarjeta.
+
+El cálculo se hace en el procesador, sin internet, y se guarda. Funciona mejor de la cintura hacia arriba, con buena luz y un fondo que contraste. Mira
+siempre los bordes con `frame`: el pelo, las manos en movimiento y las sillas pueden salir mal.
+
+## Logo
+
+`{"op": "logo", "media": "logo", "x": 0.5, "y": 0.1, "width": 0.34}` lo pone encima de todas las imágenes y debajo de los textos. `color` lo pinta de
+un solo color y `none` devuelve los suyos. Si en algún clip no se lee, usa `logo` en ese clip.
 
 ## Textos y datos
 
@@ -105,13 +142,27 @@ Una foto dura 3 segundos o lo que diga `length`. Sirven JPG, PNG, WebP y SVG. Co
 | `title` | `text`. Lo que va entre `*asteriscos*` resalta |
 | `note` | `text`, en una etiqueta de color |
 | `name` | `text` y `detail`: nombre y cargo |
+| `bars` | `text` como título, `items` con los nombres y `values` con sus números. También `decimals`, `prefix` y `suffix`. Resalta el nombre que vaya entre `*asteriscos*`, o el último |
+| `sticker` | `text`: un emoji o un dibujo (`cross`, `check`, `arrow`, `circle`, `underline`, `spark`). Con `count` se reparte por la pantalla |
 | `number` | `start_value`, `end_value`, `decimals`, `prefix`, `suffix` y `text` como leyenda |
 | `list` | `text` como título e `items`, que entran uno por uno |
 
-Todos aceptan `x` y `y` (el centro, de 0 a 1), `size` (1 es normal) y `enter` (`pop`, `fade`, `slide`, `none`).
+Todos aceptan:
 
-`captions` acepta `style` (`word` colorea la palabra que suena, `box` la encierra, `plain` no resalta), `y`, `size`, `upper` y
-`most_words`. Necesita el material transcrito.
+- `x` y `y` (el centro, de 0 a 1), `size` (1 es normal) y `angle`, en grados.
+- `enter`: `none`, `fade`, `pop`, `slide`, `rise` y `blur`. Además, `type` (se escribe con cursor) en `title` y `note`; `wave` (letra por letra) y `echo`
+  (una copia gigante que se borra) en `title`; `draw` (se traza) y `rain` (cae) en `sticker`.
+- `exit`: `fade`, `none`, `drop` o `slide`.
+- `color` y `text_color`: el color del fondo o de lo que resalta, y el de las letras. Van como `#1a2b3c` o con un nombre de la marca: `primary`,
+  `accent`, `text` o `ink`.
+- `style`: en `title` y `number`, `outline` (contorno), `block` (mayúsculas con sombra dura) o `flat` (sin sombra, para tarjetas). En `list` y `bars`,
+  `panel` o `flat`.
+- `quiet`: con `true`, los subtítulos se esconden mientras se ve. Sirve cuando un titular dice lo mismo que la voz.
+
+Los textos aceptan emojis.
+
+`captions` acepta `style` (`word` colorea la palabra que suena, `box` la encierra, `label` escribe la frase en una etiqueta, `plain` no
+resalta), `y`, `size`, `upper`, `most_words`, `color` y `text_color`. Necesita el material transcrito.
 
 ## Marca
 
@@ -119,10 +170,10 @@ Un archivo `brand.json` en la carpeta del proyecto. Todo es opcional:
 
 ```json
 {"primary": "#14213d", "accent": "#ffd400", "text": "#ffffff", "ink": "#101418",
- "font_strong": "fuentes/Marca-Bold.ttf", "font_soft": "fuentes/Marca-Regular.ttf"}
+ "font_strong": "fuentes/Marca-Bold.ttf", "font_soft": "fuentes/Marca-Regular.ttf", "font_title": "fuentes/Marca-Black.ttf"}
 ```
 
-El logo se importa como una foto y se pone con `overlay`.
+`font_title` es la de los títulos `block`. El logo se importa como una foto y se pone con `logo`.
 
 ## Varios formatos
 
@@ -153,4 +204,4 @@ claqueta pauses video --min 0.5 --keep 0.2
 
 - Sin `track`, `set` cambia lo primero que encuentra en ese momento, empezando por la imagen principal.
 - Las fotos HEIC del iPhone pueden no abrir, según la versión de FFmpeg. En ese caso hay que convertirlas a JPG.
-- Los textos no aceptan emojis.
+- Los emojis con tono de piel salen amarillos, y no hay emojis de familias.

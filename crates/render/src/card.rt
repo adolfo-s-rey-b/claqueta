@@ -20,7 +20,7 @@ pub fn save(path: &str, pixels: &[u8], width: u64, height: u64) -> Result<(), St
 
 /// Un archivo de la cache que depende solo de `what`.
 fn cached(dir: &str, what: &str, width: u64, height: u64, draw: impl FnOnce() -> Result<Vec<u8>, String>) -> Result<String, String> {
-    let path = format!("{dir}/.claqueta/cache/f-{}.png", hash(&format!("v2 {what} {width} {height}")));
+    let path = format!("{}/f-{}.png", crate::cache(dir)?, hash(&format!("v2 {what} {width} {height}")));
     if !exists(&path) {
         save(&path, &draw()?, width, height)?;
     }

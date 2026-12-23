@@ -2,6 +2,16 @@
 
 ## Sin publicar
 
+- Títulos en bloque, y textos que se escriben, llegan borrosos, letra por letra o con eco. Color, ángulo y salida para cualquier texto.
+- `bars`, `sticker` y 1 872 emojis, también dentro de los textos.
+- Subtítulos `label`, y `quiet` para que un titular los reemplace por un momento.
+- `logo` fijo en todo el video, con otro color o escondido en los clips que haga falta.
+- Fondos `card` y `shade`, sin importar nada.
+- Recuadros con marco, ángulo y alto propio. Más entradas, y salidas aparte.
+- `behind` y `cutout`: separan a la persona del fondo, sin tarjeta gráfica ni internet.
+- `fit` `blur`, recorridos con `focus_x_to` y `focus_y_to`, `blur`, `look`, y las transiciones `whip` y `up`.
+- `fade_in` y `fade_out` para el sonido.
+- Una prueba exige que cada campo y cada opción se midan en un video de verdad.
 - Si whisper se salta un pedazo con voz, `transcribe` lo vuelve a escuchar. Pasaba al repetir una frase varias veces seguidas.
 - `.gitignore` protege también los videos con extensión en mayúsculas, como `.MOV`.
 

@@ -174,7 +174,7 @@ class Every(Base):
         out = self.render(); light = lambda t: pixels(out, (1, 1), round(t * 30))[0][0][0]
         down, back = [light(t) for t in (0, 0.5, 1, 1.5, 1.96)], [light(t) for t in (2, 3, 3.96)]
         steps = [b - a for a, b in zip(down, down[1:])]
-        self.assertTrue(down[0] < 45 and down[-1] > 210 and max(steps) - min(steps) < 14, down)
+        self.assertTrue(down[0] < 45 and down[-1] > 210 and max(steps[:3]) - min(steps[:3]) < 8, down)
         self.assertTrue(back[0] > 210 and back[2] < 45, back)
 
     def test_blur_looks_and_speed(self):
@@ -248,6 +248,11 @@ class Every(Base):
         edit(self.p, dict(op="set", at=2.5, track="video0", color="accent"))
         self.assertTrue(near(pixels(self.shot(2.5), (1, 1))[0][0], (255, 0, 255), 20))
         self.assertTrue(near(pixels(self.shot(3.02), (36, 64))[0][5], (51, 102, 153), 20))
+
+    def test_only_cards(self):
+        run("new", self.p, "--size", "360x640")
+        edit(self.p, dict(op="append", media="card", length=1), dict(op="graphic", kind="title", text="Hola", at=0, length=1))
+        self.assertEqual(run("render", self.p, self.dir / "f.mp4")["result"]["seconds"], 1)
 
     def test_logo(self):
         (self.dir / "marca.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#00c800"/></svg>')

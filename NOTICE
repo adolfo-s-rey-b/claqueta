@@ -20,4 +20,12 @@ Kinocut (Apache 2.0, https://github.com/KyaniteLabs/kinocut) and OpenTimelineIO
 This repository includes the Poppins fonts, Copyright 2020 The Poppins Project Authors,
 under the SIL Open Font License 1.1. See crates/draw/src/fonts/OFL.txt.
 
+It also includes, converted to other file formats:
+
+- Emoji artwork from Twemoji 15, Copyright Twitter, Inc and other contributors,
+  licensed under CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+  https://github.com/jdecked/twemoji. Families and skin tones were left out.
+- The Selfie Segmentation model from MediaPipe, Copyright Google LLC, Apache License 2.0
+  https://github.com/google-ai-edge/mediapipe
+
 Claqueta is not affiliated with Anthropic or with any of these projects.

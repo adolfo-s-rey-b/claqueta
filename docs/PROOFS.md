@@ -40,7 +40,9 @@ la de voz las mueve igual, por lo que no se desfasan. Eso se sigue de los teorem
   razonar sobre todas las formas de alinear dos textos. Ambas se revisan con ejemplos.
 - `speech`: el límite de volumen de cada grabación, los tiempos de cada palabra y la elección de tomas. Son criterios, no verdades.
 - `review`: que `check` encuentre todos los problemas. Sus límites, como el tiempo para leer un texto, son criterios.
-- `draw`: el aspecto de cada elemento y dónde queda. Se compara con imágenes de referencia revisadas a ojo.
+- `draw`: el aspecto de cada elemento y dónde queda. Se compara con imágenes de referencia revisadas a ojo. Girar, desenfocar y escribir letra por letra
+  tampoco tienen demostración; solo la mezcla final de cada fila.
+- `person`: que la silueta sea la de la persona. Es una red entrenada, no una regla: a veces falla en el pelo o en las manos.
 - Todo lo que toca FFmpeg, archivos o procesos: Rattle no puede razonar sobre programas ajenos.
 - `rattle-libs` (JSON y procesos), que se compila sin demostraciones.
 - El compilador mismo y la traducción inicial del código. Ver el

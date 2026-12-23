@@ -19,11 +19,14 @@ Every command prints one JSON object. On failure it has `"ok": false` and an `er
 | `overlay`, `sound` | Cover the picture while the voice continues; add a sound |
 | `remove`, `split`, `gap` | Cut and close the hole; split; open a hole |
 | `roll` | Move a picture cut without touching the audio |
-| `graphic` | Add a `title`, `note`, `name`, `number` or `list` |
-| `captions`, `progress`, `loudness` | Turn on captions or the progress bar; set the final loudness |
+| `graphic` | Add a `title`, `note`, `name`, `number`, `list`, `bars` chart or `sticker` (emoji or hand-drawn shape) |
+| `captions`, `logo`, `progress`, `loudness` | Turn on captions, a fixed logo or the progress bar; set the final loudness |
 | `set`, `delete` | Change or remove what is on a track at a given time |
 
 Times are in seconds and snap to the nearest frame. Positions and widths go from 0 to 1.
+
+Clips can pan, zoom, blur, tilt, take a border or a retro look, and cut the person out of the background (`cutout`), or place an overlay
+behind them (`behind`). That runs on the CPU, offline. `card` and `shade` are built-in color backgrounds: use them as `media`, no import needed.
 
 ## How it is built
 

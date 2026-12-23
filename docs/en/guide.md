@@ -35,8 +35,8 @@ both vertical and horizontal versions.
 
 ## Limits
 
-- It doesn't generate video, voices or images, track faces, replace backgrounds or publish anything.
-- Text can't contain emoji, and HEIC photos may need converting to JPG.
+- It doesn't generate video, voices or images, track faces or publish anything.
+- HEIC photos may need converting to JPG.
 - Speech recognition defaults to Spanish. Use `--language en` for English.
 - Check captions before publishing: names and acronyms can be wrong.
 
