@@ -24,7 +24,7 @@ tiempos siguientes ya cuentan con el hueco cerrado.
 | `append` | `media`, `from`, `to` | Agrega un tramo del original al final |
 | `insert` | `at`, `media`, `from`, `to` | Lo mete en `at` y corre lo que sigue |
 | `overlay` | `at`, `media`, `from`, `to` | Tapa la imagen; la voz sigue |
-| `sound` | `at`, `media`, `from`, `to` | Suma un sonido sin mover nada |
+| `sound` | `at`, `media`, `from`, `to` | Suma un sonido sin mover nada. Si dura más de 15 s, lo trata como música |
 | `remove` | `from`, `to` | Quita ese tramo del video y cierra el hueco |
 | `split` | `at` | Divide los clips en ese momento |
 | `gap` | `at`, `length` | Abre un hueco negro y en silencio |
@@ -33,6 +33,8 @@ tiempos siguientes ya cuentan con el hueco cerrado.
 | `graphic` | `at`, `length`, `kind` | Pone un texto o un dato. Ver abajo |
 | `captions` | `style` | Enciende los subtítulos. `none` los quita |
 | `progress` | `show` | Barra de avance arriba |
+| `loudness` | `target` | Volumen final en LUFS. Es -14 si no se indica; `0` lo deja como salga |
+| `roll` | `at`, `seconds` | Mueve el corte de la imagen que está en `at`, sin tocar la voz |
 
 `track` es el nombre que da `show`: `video0` es la imagen principal, `video1` los apoyos, `audio1` la música, `graphics0` los textos.
 
@@ -45,6 +47,43 @@ Los clips aceptan, igual que `set`:
 - `volume_db`: de -60 a 20.
 - `transition`: `cut`, `fade`, `slide`, `zoom` o `flash`, desde el clip anterior. `transition_seconds` es 0.4 si no se indica.
   No cambia la duración: usa lo grabado antes y después del corte.
+
+## Sonido
+
+El video sale a -14 LUFS, el volumen habitual de las redes, con los picos controlados. Cada clip acepta:
+
+- `even`: lleva la grabación a un volumen común. Viene encendido en la voz y en la música.
+- `duck`: baja mientras alguien habla y vuelve en las pausas. Viene encendido en la música, que además empieza en `volume_db` -10.
+- `clean`: quita el ruido parejo, como el de un ventilador. Viene apagado. No quita eco, voces ajenas ni el zumbido eléctrico.
+
+`roll` hace que la imagen cambie antes o después que la voz. Con `"seconds": 0.4` cambia 0,4 s más tarde.
+
+## Color
+
+En todos, 0 no cambia nada:
+
+- `exposure`: luz, de -3 a 3. Uno más es el doble de luz.
+- `contrast`, `saturation` y `warmth`: de -1 a 1. `warmth` positivo es más cálido.
+- `like`: acerca el color y la luz a los de otro material, por su nombre. Sirve para tomas de la misma escena.
+- `lut`: una tabla de color `.cube`. La ruta se cuenta desde la carpeta del proyecto. `none` la quita, igual que en `like`.
+
+## Revisar
+
+```sh
+claqueta sheet video hoja.jpg --count 24
+claqueta sheet video hoja.jpg --media toma-1 --from 60 --to 120
+claqueta check video final.mp4
+```
+
+`sheet` reúne varios cuadros con su hora: del video editado o, con `--media`, de un original.
+
+`check` devuelve una lista de problemas con su segundo. `error` hay que arreglarlo; `warning` conviene mirarlo. Busca:
+
+- en el proyecto: pantalla negra, cortes en mitad de una palabra, silencios largos, textos que se salen, se cruzan, quedan muy abajo o
+  duran poco, y fotos que se agrandan hasta verse borrosas;
+- en el video producido, si se indica: tramos negros o quietos, volumen, picos y número de cuadros.
+
+Una lista vacía no quiere decir que el video esté bien editado. Hay que mirarlo.
 
 ## Fotos y recuadros
 

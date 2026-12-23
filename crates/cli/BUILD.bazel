@@ -8,6 +8,7 @@ rattle_binary(
     visibility = ["//visibility:public"],
     deps = [
         "//crates/render:claqueta_render",
+        "//crates/review:claqueta_review",
         "//crates/speech:claqueta_speech",
         "//crates/store:claqueta_store",
         "@rattle//library/std",

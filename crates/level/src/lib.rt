@@ -1,0 +1,29 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Cuanto baja la musica mientras alguien habla.
+
+/// Volumen completo. Un volumen va de 0 a este numero.
+pub const FULL: u64 = 4096;
+
+/// El volumen de la musica en cada ventana: `low` mientras hay voz y completo cuando no.
+///
+/// Entre dos ventanas seguidas baja a lo mas `down` y sube a lo mas `up`, asi que nunca da un salto.
+pub fn duck(voice: &[bool], low: u64, down: u64, up: u64) -> Vec<u64>
+    requires inside { low ≤ types.FULL }
+    ensures same { length result ≡ length voice.now }
+    ensures inside { specs.Between low types.FULL result }
+    ensures smooth { specs.Smooth down up types.FULL result }
+{
+    let mut done = Vec::new();
+    let mut now = FULL;
+    for &speaking in voice {
+        if speaking {
+            now = if now - low > down { now - down } else { low };
+        } else {
+            now = if FULL - now > up { now + up } else { FULL };
+        }
+        done.push(now);
+    }
+    done
+}

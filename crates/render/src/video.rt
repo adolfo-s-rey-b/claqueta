@@ -47,6 +47,8 @@ pub struct Plan {
     /// Elemento, cuando nace, cuando muere y entre que cuadros quedo visible.
     pub graphics: Vec<(Graphic, u64, u64, u64, u64)>,
     pub bubbles: Vec<Bubble>,
+    /// Escribir la hora en una esquina, para las hojas de cuadros.
+    pub clock: bool,
     brand: String,
 }
 
@@ -76,7 +78,7 @@ impl Plan {
             Some(c) => claqueta_draw::bubbles(&theme, c, spoken, fps)?,
             None => Vec::new(),
         };
-        Ok(Plan { theme, fps, graphics, bubbles, brand: text })
+        Ok(Plan { theme, fps, graphics, bubbles, clock: false, brand: text })
     }
 
     /// Resume los textos de un tramo, con tiempos relativos, para saber si ya esta hecho.
@@ -266,4 +268,83 @@ pub fn frame(dir: &str, p: &Project, spoken: &[Spoken], at: u64, out: &str) -> R
     let tracks: Vec<Vec<Clip>> = p.video.iter().map(|t| t.to_clips()).collect();
     let task = Task { name: String::new(), from: at, to: at + 1 };
     shoot(dir, p, &plan, &tracks, &task, out, Quality::Draft)
+}
+
+/// Una hoja con varios cuadros y su hora, para mirar un video de un vistazo. Devuelve las horas.
+pub fn sheet(dir: &str, p: &Project, spoken: &[Spoken], times: &[u64], out: &str) -> Result<(), String> {
+    if !out.ends_with(".png") && !out.ends_with(".jpg") {
+        return Err("La imagen debe terminar en .png o .jpg.".to_string());
+    }
+    if times.is_empty() || times.len() > 60 {
+        return Err("Una hoja lleva de 1 a 60 cuadros.".to_string());
+    }
+    // Entre mas cuadros, mas pequenos, pero siempre legibles.
+    let wide = p.width > p.height;
+    let columns = if wide { 4 } else { 6 }.min(times.len());
+    let width = even(if wide { 400 } else { 270 });
+    let height = even(width * p.height / p.width);
+    let folder = cache(dir)?;
+    let tag = own();
+    let mut plan = Plan::new(dir, p, spoken, width, height)?;
+    plan.clock = true;
+    let tracks: Vec<Vec<Clip>> = p.video.iter().map(|t| t.to_clips()).collect();
+    let tasks: Vec<Task> = times.iter().enumerate()
+        .map(|(i, at)| Task { name: format!("{folder}/hoja-{tag}-{i:03}.png"), from: *at, to: *at + 1 }).collect();
+    let names: Vec<String> = tasks.iter().map(|t| t.name.clone()).collect();
+    let made = work(tasks, |task| shoot(dir, p, &plan, &tracks, task, &task.name, Quality::Draft));
+    let mut args = words("-v error -nostdin -y -framerate 1 -i");
+    args.push(format!("{folder}/hoja-{tag}-%03d.png"));
+    args.push("-vf".to_string());
+    args.push(format!("tile={columns}x{}:padding=6:color=white", times.len().div_ceil(columns)));
+    args.extend(words("-frames:v 1 -update 1 -q:v 3"));
+    let result = made.and_then(|_| make(out, args));
+    for name in names.iter() {
+        let _ = std::fs::remove_file(name);
+    }
+    result
+}
+
+/// Un texto en pantalla: donde queda y cuando se ve.
+pub struct Placed {
+    pub name: String,
+    pub caption: bool,
+    pub from: u64,
+    pub to: u64,
+    pub left: i64,
+    pub top: i64,
+    pub right: i64,
+    pub bottom: i64,
+    pub letters: u64,
+}
+
+/// Donde queda cada texto del video, en pixeles.
+pub fn layout(dir: &str, p: &Project, spoken: &[Spoken]) -> Result<Vec<Placed>, String> {
+    let plan = Plan::new(dir, p, spoken, p.width, p.height)?;
+    let mut all = Vec::new();
+    let around = |name: String, caption: bool, from: u64, to: u64, letters: u64, marks: &[claqueta_draw::Mark]| {
+        let mut one = Placed { name, caption, from, to, left: i64::MAX, top: i64::MAX, right: i64::MIN, bottom: i64::MIN, letters };
+        for m in marks.iter() {
+            // Se descuenta el margen transparente de cada imagen, donde solo hay sombra.
+            let edge = m.sprite.height as i64 / 6;
+            one.left = one.left.min(m.x + m.sprite.dx + edge);
+            one.top = one.top.min(m.y + m.sprite.dy + edge);
+            one.right = one.right.max(m.x + m.sprite.dx + m.sprite.width as i64 - edge);
+            one.bottom = one.bottom.max(m.y + m.sprite.dy + m.sprite.height as i64 - edge);
+        }
+        one
+    };
+    for (g, born, dies, from, to) in plan.graphics.iter() {
+        let marks = claqueta_draw::graphic_marks(&plan.theme, g, *born, *dies, plan.fps)?;
+        let start: String = if g.text.is_empty() { g.items.join(", ") } else { g.text.clone() }.chars().take(30).collect();
+        let letters = g.text.chars().count() + g.detail.chars().count() + g.items.iter().map(|i| i.chars().count()).sum::<usize>();
+        all.push(around(format!("{} \"{start}\"", g.kind), false, *from, *to, letters as u64, &marks));
+    }
+    if let Some(style) = &p.captions {
+        for b in plan.bubbles.iter() {
+            let words: Vec<&str> = b.words.iter().map(|w| w.0.as_str()).collect();
+            let marks = claqueta_draw::caption_marks(&plan.theme, style, b)?;
+            all.push(around(format!("El subtitulo \"{}\"", words.join(" ")), true, b.born, b.dies, 0, &marks));
+        }
+    }
+    Ok(all)
 }

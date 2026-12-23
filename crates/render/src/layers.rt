@@ -2,7 +2,7 @@
 
 use crate::media::picture_path;
 use crate::video::{Plan, even};
-use crate::{exists, hash, make, own};
+use crate::{color, exists, hash, make, own};
 use claqueta_draw::{Mark, Painter};
 use claqueta_store::{Item, Project};
 use claqueta_sys::words;
@@ -133,7 +133,14 @@ impl Build<'_> {
         args.push("-i".to_string());
         args.push(picture_path(self.dir, media));
         let n = self.input(args);
-        chain.push_str(&self.framing(it, media.width, media.height, used, clear, media.still));
+        // El color va antes de escalar. Llega en BT.709 y sale en RGB, asi que el escalado lo devuelve a video.
+        let color = color::filters(self.dir, p, media, &it.color)?;
+        if !color.is_empty() && !media.still {
+            chain.push_str("scale=in_color_matrix=bt709:in_range=tv,");
+        }
+        chain.push_str(&color);
+        let rgb = media.still || !color.is_empty();
+        chain.push_str(&self.framing(it, media.width, media.height, used, clear, rgb));
         chain.push_str(&format!(",setsar=1,tpad=start={lead}:start_mode=clone:stop=-1:stop_mode=clone,format={}",
             if clear { "yuva420p" } else { "yuv420p" }));
         let name = format!("p{n}");
@@ -142,7 +149,7 @@ impl Build<'_> {
     }
 
     /// Escala, recorte y acercamiento.
-    fn framing(&self, it: &Item, mw: u64, mh: u64, used: u64, clear: bool, still: bool) -> String {
+    fn framing(&self, it: &Item, mw: u64, mh: u64, used: u64, clear: bool, rgb: bool) -> String {
         let (w, h) = match &it.place {
             Some(place) => {
                 let w = even((self.width as f64 * place.width) as u64);
@@ -151,7 +158,7 @@ impl Build<'_> {
             None => (self.width, self.height),
         };
         // Las fotos llegan en RGB y hay que decir como pasarlas a video.
-        let color = if still { ":out_color_matrix=bt709:out_range=tv" } else { "" };
+        let color = if rgb { ":out_color_matrix=bt709:out_range=tv" } else { "" };
         let moving = (it.zoom - it.zoom_to).abs() > 0.0005;
         let most = if it.zoom > it.zoom_to { it.zoom } else { it.zoom_to };
         let (big_w, big_h) = (even((w as f64 * most).round() as u64), even((h as f64 * most).round() as u64));
@@ -395,6 +402,9 @@ pub fn painter(plan: &Plan, p: &Project, from: u64, to: u64) -> Result<Option<Pa
     }
     if p.progress_bar {
         marks.extend(claqueta_draw::progress_marks(&plan.theme, p.total())?);
+    }
+    if plan.clock {
+        marks.extend(claqueta_draw::clock_marks(&plan.theme, p.seconds(from), from)?);
     }
     Ok(Painter::new(marks, from, to, plan.theme.width, plan.theme.height, plan.fps))
 }

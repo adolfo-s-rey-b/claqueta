@@ -1,0 +1,3 @@
+src/lib.rt	{ now - down } else { low }	{ now - down } else { 0 }
+src/lib.rt	{ now - down } else { low }	{ low } else { low }
+src/lib.rt	{ now + up } else { FULL }	{ now + up + 1 } else { FULL }

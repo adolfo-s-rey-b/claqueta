@@ -23,6 +23,7 @@ Una prueba normal revisa unos ejemplos. Una demostración cubre todos los casos 
 | `captions` | Ningún grupo pasa del ancho ni del número de palabras; solo una palabra suelta puede ser más ancha | `group` (`Fits`) |
 | `raster` | Pintar una fila nunca lee ni escribe fuera de ella, y ningún color se desborda | `blend_row`, `scale_row`, `straighten` |
 | `raster` | Lo transparente no cambia el fondo y lo opaco lo tapa por completo | `over_clear`, `over_solid` |
+| `level` | La música nunca sube del volumen completo ni baja más de lo pedido, y cambia de a poco, sin saltos | `duck` |
 
 Estos módulos además terminan siempre, no fallan y no acceden a memoria ajena. Aplicar la misma operación a la pista de imagen y a
 la de voz las mueve igual, por lo que no se desfasan. Eso se sigue de los teoremas, pero aún no hay uno que lo diga para un proyecto entero.
@@ -38,6 +39,7 @@ la de voz las mueve igual, por lo que no se desfasan. Eso se sigue de los teorem
 - `script`: que la comparación encuentre siempre la toma con menos diferencias, y que no se salte ninguna pausa. La primera pide
   razonar sobre todas las formas de alinear dos textos. Ambas se revisan con ejemplos.
 - `speech`: el límite de volumen de cada grabación, los tiempos de cada palabra y la elección de tomas. Son criterios, no verdades.
+- `review`: que `check` encuentre todos los problemas. Sus límites, como el tiempo para leer un texto, son criterios.
 - `draw`: el aspecto de cada elemento y dónde queda. Se compara con imágenes de referencia revisadas a ojo.
 - Todo lo que toca FFmpeg, archivos o procesos: Rattle no puede razonar sobre programas ajenos.
 - `rattle-libs` (JSON y procesos), que se compila sin demostraciones.

@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, ◌+◌, ◌≡◌, ◌≤◌
+from Rattle.claqueta_level.crate.given use duck-given
+use Rattle.claqueta_level.specs as specs
+
+abbrev pub duck {𝓁} : duck-given {𝓁, _}
+duck = record {
+  loop-speaking = λ now. (now.low ≤ now.now) × (now.now ≤ 4096)
+    × (length now.done + length now.speaking-iterator ≡ length now.voice.now)
+    × specs.Between now.low 4096 now.done × specs.Smooth now.down now.up 4096 now.done
+    × (specs.final 4096 now.done ≡ now.now);
+}

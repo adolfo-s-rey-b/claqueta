@@ -1,0 +1,109 @@
+//! Correccion de color, como filtros de FFmpeg.
+
+use crate::media::picture_path;
+use crate::{cache, exists, hash};
+use claqueta_store::{Color, Media, Project};
+use claqueta_sys::{run, words};
+
+/// Promedio y dispersion de rojo, verde y azul en doce cuadros repartidos.
+fn look_of(dir: &str, m: &Media) -> Result<Vec<f64>, String> {
+    let note = format!("{}/c-{}.txt", cache(dir)?, hash(&format!("color v1 {}", m.key)));
+    if exists(&note) {
+        let text = std::fs::read_to_string(&note).map_err(|e| format!("{note}: {e}"))?;
+        let values: Vec<f64> = text.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        if values.len() == 6 {
+            return Ok(values);
+        }
+    }
+    let mut args = words("-v error -nostdin -i");
+    args.push(picture_path(dir, m));
+    let every = if m.still { 1 } else { (m.frames / 12).max(1) };
+    args.push("-vf".to_string());
+    args.push(format!("select='not(mod(n,{every}))',scale=48:48:flags=area:in_color_matrix=bt709,format=rgb24"));
+    args.extend(words("-fps_mode passthrough -frames:v 12 -f rawvideo -"));
+    let raw = run("ffmpeg", &args)?;
+    let n = (raw.len() / 3).max(1) as f64;
+    let mut values = Vec::new();
+    for c in 0..3 {
+        let mean = raw.iter().skip(c).step_by(3).map(|v| *v as f64).sum::<f64>() / n;
+        let spread = (raw.iter().skip(c).step_by(3).map(|v| (*v as f64 - mean) * (*v as f64 - mean)).sum::<f64>() / n).sqrt();
+        values.push(mean);
+        values.push(spread);
+    }
+    let text: Vec<String> = values.iter().map(|v| format!("{v:.3}")).collect();
+    std::fs::write(&note, text.join(" ")).map_err(|e| format!("{note}: {e}"))?;
+    Ok(values)
+}
+
+/// Escapa una ruta para usarla dentro de un filtro. No pasa por ninguna shell.
+fn quoted(path: &str) -> String {
+    let mut out = String::new();
+    for c in path.chars() {
+        // Un nivel por el valor de la opcion y otro por el grafo de filtros.
+        match c {
+            '\\' => out.push_str("\\\\\\\\"),
+            '\'' => out.push_str("\\\\\\'"),
+            ':' => out.push_str("\\\\:"),
+            '[' | ']' | ',' | ';' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Donde esta la tabla de color. Falla si no existe o no es un .cube.
+pub fn table_path(dir: &str, file: &str) -> Result<String, String> {
+    let path = if file.starts_with('/') { file.to_string() } else { format!("{dir}/{file}") };
+    if !path.to_lowercase().ends_with(".cube") || !exists(&path) {
+        return Err(format!("No encuentro la tabla de color {path}. Debe ser un archivo .cube."));
+    }
+    Ok(path)
+}
+
+/// Los filtros de un clip, cada uno con su coma al final. Vacio si no hay nada que corregir.
+pub fn filters(dir: &str, p: &Project, m: &Media, c: &Color) -> Result<String, String> {
+    if *c == Color::none() {
+        return Ok(String::new());
+    }
+    let mut out = String::new();
+    let mut table = [(1.0f64, 0.0f64); 3];
+    if let Some(id) = &c.like {
+        let (mine, theirs) = (look_of(dir, m)?, look_of(dir, p.find(id)?)?);
+        for i in 0..3 {
+            // Con limites, para que dos escenas distintas no terminen con colores absurdos.
+            let k = ((theirs[i * 2 + 1] + 4.0) / (mine[i * 2 + 1] + 4.0)).max(0.75).min(1.33);
+            let shift = (theirs[i * 2] - mine[i * 2] * k).max(-60.0).min(60.0);
+            table[i] = (k, shift);
+        }
+    }
+    // La exposicion y la calidez multiplican la luz, no el numero guardado: por eso el exponente.
+    let light = 2.0f64.powf(c.exposure);
+    let warm = [2.0f64.powf(c.warmth * 0.5), 1.0, 2.0f64.powf(-c.warmth * 0.5)];
+    let k = 1.0 + c.contrast * if c.contrast > 0.0 { 1.0 } else { 0.7 };
+    let mut parts = Vec::new();
+    for (i, name) in ["r", "g", "b"].iter().enumerate() {
+        let gain = (light * warm[i]).powf(1.0 / 2.2);
+        let (a, b) = table[i];
+        parts.push(format!("{name}='clip(((val*{a:.4}+{b:.3})*{gain:.4}-110)*{k:.4}+110,0,255)'"));
+    }
+    if c.like.is_some() || c.exposure != 0.0 || c.warmth != 0.0 || c.contrast != 0.0 {
+        out.push_str(&format!("format=gbrap,lutrgb={},", parts.join(":")));
+    }
+    if c.saturation != 0.0 {
+        let s = 1.0 + c.saturation;
+        // Luminancia de BT.709: la suma de cada fila es 1, asi que los grises no cambian.
+        let (r, g, b) = (0.2126 * (1.0 - s), 0.7152 * (1.0 - s), 0.0722 * (1.0 - s));
+        out.push_str(&format!(
+            "format=gbrap,colorchannelmixer=rr={:.4}:rg={g:.4}:rb={b:.4}:gr={r:.4}:gg={:.4}:gb={b:.4}:br={r:.4}:bg={g:.4}:bb={:.4},",
+            r + s, g + s, b + s
+        ));
+    }
+    if let Some(file) = &c.lut {
+        let path = table_path(dir, file)?;
+        out.push_str(&format!("format=gbrap,lut3d=file={}:interp=tetrahedral,", quoted(&path)));
+    }
+    Ok(out)
+}

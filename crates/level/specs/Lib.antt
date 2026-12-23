@@ -1,0 +1,17 @@
+pub mod Laws
+
+from RattleGenerated.Prelude use List, [], ℕ, ⊤, ◌+◌, ◌∷◌, ◌≤◌
+
+abbrev pub Between : (low high : ℕ) → List ℕ → Type 0
+Between low high [] = ⊤
+Between low high (x ∷ rest) = (low ≤ x) × (x ≤ high) × Between low high rest
+
+-- Cada volumen esta cerca del anterior; `last` es el que habia antes de empezar.
+abbrev pub Smooth : (down up last : ℕ) → List ℕ → Type 0
+Smooth down up last [] = ⊤
+Smooth down up last (x ∷ rest) = (last ≤ x + down) × (x ≤ last + up) × Smooth down up x rest
+
+-- El ultimo volumen de la lista, o `first` si esta vacia.
+abbrev pub final : (first : ℕ) → List ℕ → ℕ
+final first [] = first
+final first (x ∷ rest) = final x rest
