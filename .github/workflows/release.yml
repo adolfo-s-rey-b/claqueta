@@ -1,0 +1,28 @@
+name: Publicar version
+# Fabrica, prueba y publica el programa desde el codigo de la etiqueta. Nadie sube binarios a mano.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: La etiqueta y el programa dicen la misma version
+        run: |
+          grep -qx "pub const VERSION: &str = \"${GITHUB_REF_NAME#v}\";" crates/cli/src/help.rt
+      - name: Preparar el entorno
+        run: tools/setup
+      - name: Construir y demostrar
+        run: tools/dev --red bazel build --noshow_progress --color=no //...
+      - name: Pruebas
+        run: tools/test
+      - name: Empaquetar y probar la instalacion
+        run: tools/package && tools/try-install
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "Claqueta ${GITHUB_REF_NAME#v}" --notes-file "docs/versiones/${GITHUB_REF_NAME#v}.md"

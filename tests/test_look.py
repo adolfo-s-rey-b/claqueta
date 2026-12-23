@@ -152,6 +152,44 @@ class Look(unittest.TestCase):
         r = run("render", self.p, self.dir / "f.mp4", "--draft")["result"]
         self.assertEqual(r["seconds"], 7.5)
 
+    def test_text_stays_inside_in_other_formats(self):
+        """Una altura elegida para vertical no saca el texto de la pantalla en horizontal."""
+        self.start(self.flat("a.mp4", "0x305070", 3))
+        edit(self.p, dict(op="append", media="a"), dict(op="graphic", kind="number", end_value=70, suffix=" %", text="de los colombianos no tiene", at=0, length=3, y=0.05),
+             dict(op="graphic", kind="list", text="Tres", items=["Uno", "Dos", "Tres"], at=0, length=3, y=0.97))
+        edit(self.p, dict(op="graphic", kind="note", text="Al lado", at=0, length=3, x=1))
+        for size in ("640x360", "360x640", "360x360"):
+            got = run("check", self.p, "--size", size)["result"]
+            self.assertFalse([i for i in got if "se sale" in i["what"]], (size, got))
+
+    def test_text_goes_to_one_side(self):
+        self.start(self.flat("a.mp4", "0x000000", 2), size="640x360")
+        edit(self.p, dict(op="append", media="a"), dict(op="graphic", kind="note", text="Uno", at=0, length=2, x=0.8))
+        row = pixels(self.shot(1), (4, 1))[0]
+        self.assertTrue(sum(row[3]) > 8 and row[:2] == [(0, 0, 0)] * 2, row)
+
+    def test_captions_break_where_the_voice_does(self):
+        """Las comas separan y ninguna frase deja su ultima palabra sola."""
+        text = "Guárdalo en una cuenta aparte, que no uses. Después sube hasta llegar a meses."
+        words = [(w, i * 0.3, i * 0.3 + 0.28) for i, w in enumerate(text.split())]
+        self.start(self.flat("a.mp4", "0x000000", 6)); self.words("a", *words)
+        edit(self.p, dict(op="append", media="a"), dict(op="captions", style="plain", y=2 / 3, size=0.6))
+        # Con el texto centrado, el ancho de lo pintado dice cuantas palabras se ven juntas.
+        wide = lambda i: sum(sum(c) > 12 for c in pixels(self.shot(i * 0.3 + 0.2), (60, 3))[1] + pixels(self.shot(i * 0.3 + 0.2), (60, 3))[2])
+        lone = wide(len(words) - 1); two = wide(len(words) - 2)
+        self.assertEqual(lone, two)
+
+    def test_copy(self):
+        self.start(self.flat("a.mp4", "0x305070", 2)); self.words("a", ("hola", 0.2, 0.8))
+        edit(self.p, dict(op="append", media="a"), dict(op="captions", style="word"))
+        other = self.dir / "otro"
+        self.assertEqual(run("copy", self.p, other, "--size", "640x360")["width"], 640)
+        edit(other, dict(op="remove", **{"from": 0, "to": 1}))
+        (other / ".claqueta/voz/a.json").write_text("{}")
+        self.assertEqual((run("show", self.p)["seconds"], run("show", self.p)["width"]), (2, 360))
+        self.assertIn("hola", run("transcript", self.p)["result"]["phrases"][0]["text"])
+        run("copy", self.p, other, ok=False)
+
     def number_needs_value(self):
         self.start(self.flat("b.mp4", "gray", 1)); edit(self.p, dict(op="append", media="b"))
         edit(self.p, dict(op="graphic", kind="number", text="47%", at=0, length=1), ok=False)

@@ -68,7 +68,7 @@ fn model_file(file: &str) -> Result<String, String> {
             return Ok(path);
         }
     }
-    Err(format!("Falta el modelo de voz {file}. Descargalo con tools/models o indica su carpeta en CLAQUETA_MODELS."))
+    Err(format!("Falta el modelo de voz {file}. Descargalo con el instalador, o indica su carpeta en CLAQUETA_MODELS."))
 }
 
 fn file_of(dir: &str, id: &str) -> String {

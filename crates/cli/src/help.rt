@@ -1,0 +1,29 @@
+//! Los textos de ayuda.
+
+pub const VERSION: &str = "0.1.0";
+
+/// El formato de las ediciones. Es la misma guia que se lee en la documentacion.
+pub const SPEC: &str = include_str!("comandos.md");
+
+pub const COMMANDS: &str = "claqueta: editor de video para agentes
+
+  claqueta spec                                      ediciones, campos y ejemplos. Leelo antes de editar
+  claqueta new CARPETA [--size 1080x1920] [--fps 30]
+  claqueta import CARPETA ARCHIVO... [--id NOMBRE]
+  claqueta show CARPETA                              material y clips
+  claqueta transcribe CARPETA [MATERIAL...] [--model turbo|small] [--language es]
+  claqueta transcript CARPETA [MATERIAL] [--words]   sin MATERIAL: lo que se oye en el video editado
+  claqueta script CARPETA GUION.txt                  tomas de cada frase, faltantes y ediciones propuestas
+  claqueta pauses CARPETA [--min 0.5] [--keep 0.2]   silencios del video y ediciones para quitarlos
+  claqueta apply CARPETA EDICIONES.json              o - para leer de la entrada
+  claqueta undo CARPETA
+  claqueta copy CARPETA NUEVA [--size 1920x1080]    otro proyecto con las mismas ediciones, para ajustarlo aparte
+  claqueta frame CARPETA SEGUNDOS IMAGEN.png [--size 1920x1080]
+  claqueta sheet CARPETA HOJA.jpg [--media MATERIAL] [--from 0] [--to 60] [--count 24]
+  claqueta check CARPETA [VIDEO.mp4]                 problemas del proyecto y del video producido
+  claqueta render CARPETA SALIDA.mp4 [--draft] [--size 1920x1080]
+  claqueta mcp                                       servidor MCP por la entrada y la salida
+  claqueta version
+
+--size en frame, sheet, check y render usa otro formato del mismo proyecto, sin cambiarlo.
+";

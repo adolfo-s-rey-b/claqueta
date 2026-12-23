@@ -3,6 +3,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 rattle_binary(
     name = "claqueta",
     cc_deps = [],
+    srcs = glob(["src/**"]),
     o3 = True,
     proved = False,
     visibility = ["//visibility:public"],
@@ -12,6 +13,7 @@ rattle_binary(
         "//crates/speech:claqueta_speech",
         "//crates/store:claqueta_store",
         "@rattle//library/std",
+        "@rattle_libs//lib/encoding:rattle_encoding",
         "@rattle_libs//lib/json:rattle_json",
     ],
 )

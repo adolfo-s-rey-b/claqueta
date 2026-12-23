@@ -1,5 +1,6 @@
 # Entorno de construccion de Claqueta. Aisla el compilador de Rattle, que nadie ha auditado.
-FROM ubuntu:24.04 AS whisper
+# Con 22.04 y sus bibliotecas de C++ dentro, whisper-cli sirve tambien en distribuciones mas viejas.
+FROM ubuntu:22.04 AS whisper
 ARG WHISPER_COMMIT=96ec4d9823e9d0211944172da35f9f29134af990
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates cmake git
 RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/ggml-org/whisper.cpp.git "${WHISPER_COMMIT}" \
@@ -7,7 +8,9 @@ RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/ggm
 # Sin GGML_NATIVE, el programa sirve en cualquier procesador con AVX2 y no solo en el que lo compilo.
 RUN cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DWHISPER_BUILD_TESTS=OFF \
       -DWHISPER_BUILD_SERVER=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON \
-    && cmake --build /build -j 4 --target whisper-cli
+      -DGGML_OPENMP=OFF -DCMAKE_EXE_LINKER_FLAGS='-static-libgcc -static-libstdc++' \
+    && cmake --build /build -j 4 --target whisper-cli && strip /build/bin/whisper-cli \
+    && cp /src/LICENSE /build/bin/whisper-LICENSE
 
 FROM ubuntu:24.04
 
@@ -27,6 +30,7 @@ RUN curl -fsSL -o /usr/local/bin/bazel \
     && chmod 0755 /usr/local/bin/bazel
 
 COPY --from=whisper /build/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /build/bin/whisper-LICENSE /usr/local/share/whisper-LICENSE
 
 RUN (getent group "${GID}" && groupdel "$(getent group "${GID}" | cut -d: -f1)") || true
 RUN (getent passwd "${UID}" && userdel -r "$(getent passwd "${UID}" | cut -d: -f1)") || true

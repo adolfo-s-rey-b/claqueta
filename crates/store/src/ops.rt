@@ -282,6 +282,7 @@ fn describe(g: &mut Graphic, e: &Edit) -> Result<(), String> {
     if let Some(v) = e.start_value { g.start_value = v; }
     if let Some(v) = e.end_value { g.end_value = v; }
     if e.y.is_some() { g.y = Some(share("y", e.y, 0.5)?); }
+    if e.x.is_some() { g.x = Some(share("x", e.x, 0.5)?); }
     if let Some(v) = &e.enter { g.enter = choice("enter", v, &["none", "fade", "slide", "pop"])?; }
     g.size = within("size", e.size, g.size, 0.3, 3.0)?;
     claqueta_draw::check(g)
@@ -463,7 +464,7 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             }
             let kind = e.kind.clone().ok_or("Falta \"kind\": title, name, number, list o note.".to_string())?;
             let mut g = Graphic { kind, text: String::new(), detail: String::new(), items: Vec::new(), start_value: 0.0,
-                end_value: 0.0, decimals: 0, prefix: String::new(), suffix: String::new(), y: None, size: 1.0, enter: String::new() };
+                end_value: 0.0, decimals: 0, prefix: String::new(), suffix: String::new(), y: None, x: None, size: 1.0, enter: String::new() };
             describe(&mut g, e)?;
             p.texts.push(g);
             let c = Clip { item: (p.texts.len() - 1) as u32, start: at, len, origin: 0, skip: 0, num: 1, den: 1 };

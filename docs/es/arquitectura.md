@@ -23,8 +23,7 @@ Lo que abre programas o archivos queda en un módulo pequeño, porque no se pued
 | `crates/draw` | Textos, datos y subtítulos sobre el video | Listo |
 | `crates/level` | Cuándo baja y sube la música | Listo |
 | `crates/review` | Buscar problemas en el proyecto y en el video | Listo |
-| `crates/cli` | Comandos que responden en JSON | Listo |
-| `mcp` | Ver el [alcance](../decisions/0001-alcance.md) | Pendiente |
+| `crates/cli` | Comandos que responden en JSON y servidor MCP | Listo |
 
 ## De los originales al video
 

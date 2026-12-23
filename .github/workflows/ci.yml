@@ -21,5 +21,7 @@ jobs:
         run: tools/dev --red bazel build --noshow_progress --color=no //...
       - name: Pruebas
         run: tools/test
+      - name: Instalar el paquete en una carpeta vacia
+        run: tools/package && tools/try-install
       - name: Rechazar errores introducidos a proposito
         run: tools/mutate
