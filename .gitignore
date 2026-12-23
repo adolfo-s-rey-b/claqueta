@@ -1,0 +1,27 @@
+# Herramientas y resultados de compilacion
+/.rattle
+/.rattle-libs
+/bazel-*
+/build/
+/dist/
+/user.bazelrc
+__pycache__/
+
+# Material privado: nunca se publica
+/material/
+/proyectos/
+/projects/
+.claqueta/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.m4a
+*.srt
+*.vtt
+/models/
+.claude/settings.local.json
+.env
+/crates/_mutant_*

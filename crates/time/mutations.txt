@@ -1,0 +1,4 @@
+src/lib.rt	frame * sample_rate * den / num	frame * sample_rate / num
+src/lib.rt	last - first	last - first + 1
+src/lib.rt	ms * num / (1000 * den)	ms * num / (1001 * den)
+src/lib.rt	requires order { start ≤ end }	requires order { start ≤ start }

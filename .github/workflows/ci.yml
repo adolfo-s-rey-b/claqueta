@@ -1,0 +1,25 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    # Este equipo no tiene GPU: comprueba tambien que no haga falta.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Preparar el entorno
+        run: tools/setup
+      - name: Construir y demostrar
+        run: tools/dev --red bazel build --noshow_progress --color=no //...
+      - name: Pruebas
+        run: tools/test
+      - name: Rechazar errores introducidos a proposito
+        run: tools/mutate

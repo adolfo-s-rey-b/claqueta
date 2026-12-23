@@ -1,0 +1,31 @@
+# Qué está demostrado y qué no
+
+Una prueba normal revisa unos ejemplos. Una demostración cubre todos los casos posibles, y el compilador la comprueba.
+
+## Demostrado
+
+| Módulo | Promesa | Dónde |
+|---|---|---|
+| `time` | Un cuadro empieza en la muestra de audio exacta, redondeada hacia abajo desde el inicio, sin errores acumulados | `sample_at` |
+| `time` | Dos tramos seguidos de audio no dejan hueco ni se pisan | `samples_between` |
+| `timeline` | Dividir un clip no cambia lo que se ve en ningún cuadro, a ninguna velocidad | `split_keeps` |
+| `timeline` | Al quitar un tramo, lo anterior queda igual y lo posterior se adelanta justo lo quitado | `remove_before`, `remove_after` |
+| `timeline` | Al abrir un hueco, queda vacío y lo posterior se atrasa justo su tamaño | `room_before`, `room_inside`, `room_after` |
+| `timeline` | Una pista aceptada por `is_valid` está en orden, sin clips vacíos ni encimados, y cabe en los topes | `valid`, `valid_fits` |
+
+Estos módulos además terminan siempre, no fallan y no acceden a memoria ajena. Aplicar la misma operación a la pista de imagen y a
+la de voz las mueve igual, por lo que no se desfasan. Eso se sigue de los teoremas, pero aún no hay uno que lo diga para un proyecto entero.
+
+## Cómo se vigila
+
+`tools/mutate` introduce errores a propósito en una copia del código, y exige que las demostraciones los rechacen.
+
+## No demostrado
+
+- Todo lo que toca FFmpeg, archivos o procesos: Rattle no puede razonar sobre programas ajenos.
+- `rattle-libs` (JSON y procesos), que se compila sin demostraciones.
+- El compilador mismo y la traducción inicial del código. Ver el
+  [modelo de amenazas de Rattle](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md).
+- Que un video quede bonito.
+
+Los límites actuales son 8 388 608 cuadros por pista (más de 38 horas a 60 cuadros por segundo).

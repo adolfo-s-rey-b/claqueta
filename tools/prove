@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Comprueba las demostraciones de un modulo mientras se trabaja en el. No sustituye a `bazel build`.
+#   tools/prove time [--only PREFIJO]
+set -euo pipefail
+crate=$1; shift
+cd "$(dirname "$0")/.."
+exec tools/dev bash -c 'cd /work && bazel run --ui_event_filters=-info --noshow_progress --color=no --curses=no "//crates/$0:claqueta_$0.dev" -- "$@" 2>&1' "$crate" "$@"

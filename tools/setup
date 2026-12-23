@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Prepara el entorno de construccion: compilador de Rattle, bibliotecas e imagen de Docker.
+# Todo queda en $CLAQUETA_TOOLCHAIN (por defecto ~/.cache/claqueta-toolchain) y con version fija.
+# Se puede repetir: lo que ya esta, no se vuelve a descargar.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+tool=${CLAQUETA_TOOLCHAIN:-$HOME/.cache/claqueta-toolchain}
+
+rattle_commit=3237c1496bb7566637d2bacf51c67d8c984d4e56
+archive_url=https://github.com/mikamika06/rattleup/releases/download/rattle-3237c1496/rattle-x86_64-linux.tar.zst
+archive_sha256=71fce15c5c67b74e81a5236d9e5d1a3018adb6ad7244cd82bafa6cd810b3d78f
+# Dos personas declaran haber obtenido este mismo binario por separado. Ver docs/decisions/0002-compilador.md.
+compiler_sha256=f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0
+libs_commit=e5e4f1ad5a638eefd3b581063ae24d91573d05be
+
+for need in docker git curl zstd tar sha256sum; do
+  command -v "$need" > /dev/null || { echo "setup: falta $need" >&2; exit 1; }
+done
+grep -qw avx2 /proc/cpuinfo || { echo "setup: Rattle exige un procesador con AVX2" >&2; exit 1; }
+
+# fetch CARPETA URL COMMIT
+fetch() {
+  git init -q "$1"
+  git -C "$1" remote get-url origin > /dev/null 2>&1 || git -C "$1" remote add origin "$2"
+  git -C "$1" fetch -q --depth 1 --filter=blob:none origin "$3"
+}
+mkdir -p "$tool/dl" "$tool/dev"
+
+if [ ! -x "$tool/dev/rattle/rattle/build/rattle" ]; then
+  echo "Codigo fuente de Rattle..."
+  fetch "$tool/dev/rattle" https://github.com/anthropics/rattle.git "$rattle_commit"
+  git -C "$tool/dev/rattle" sparse-checkout set --no-cone '/*' '!/antt/mathlib/' '!/antt/bench/' '!/x86-model/x86-examples/'
+  git -C "$tool/dev/rattle" checkout -q "$rattle_commit"
+  archive=$tool/dl/rattle-x86_64-linux.tar.zst
+  echo "$archive_sha256  $archive" | sha256sum -c --status 2> /dev/null || {
+    echo "Compilador (924 MB)..."
+    curl -fL --retry 3 -o "$archive" "$archive_url"
+  }
+  echo "$archive_sha256  $archive" | sha256sum -c -
+  mkdir -p "$tool/copy"
+  tar --zstd -xf "$archive" -C "$tool/copy" --no-same-owner
+  echo "$compiler_sha256  $tool/copy/rattle-x86_64-linux/bin/rattle" | sha256sum -c -
+  bash "$tool/copy/rattle-x86_64-linux/bin/rattle-bazel-setup" "$tool/dev/rattle/rattle"
+fi
+if [ ! -f "$tool/dev/rattle-libs/MODULE.bazel" ]; then
+  echo "Bibliotecas de Rattle..."
+  fetch "$tool/dev/rattle-libs" https://github.com/johnpyp/rattle-libs.git "$libs_commit"
+  git -C "$tool/dev/rattle-libs" checkout -q "$libs_commit"
+fi
+docker build -q --build-arg "UID=$(id -u)" --build-arg "GID=$(id -g)" -t claqueta-dev "$here/toolchain"
+echo "Listo. La primera construccion necesita internet: tools/dev --red bazel build //..."

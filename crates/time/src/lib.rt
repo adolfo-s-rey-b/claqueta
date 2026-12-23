@@ -1,0 +1,45 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Tiempo exacto. La linea de tiempo cuenta cuadros enteros; nunca segundos con decimales.
+//!
+//! Una tasa es una fraccion, como 30000/1001. El audio se cuenta en muestras. La unica conversion
+//! con redondeo es hacia abajo y parte siempre del inicio, asi que los errores no se acumulan.
+
+/// Tope de cuadros: mas de 38 horas a 60 cuadros por segundo.
+pub const MAX_FRAMES: u64 = 8388608;
+/// Tope de la tasa de audio y de cada parte de la tasa de video.
+pub const MAX_RATE: u64 = 262144;
+
+/// La muestra de audio en que empieza un cuadro, para `num / den` cuadros por segundo.
+pub fn sample_at(frame: u64, sample_rate: u64, num: u64, den: u64) -> u64
+    requires bounds { (frame ≤ types.MAX_FRAMES) × (sample_rate ≤ types.MAX_RATE) }
+    requires rate { (0 < num) × (num ≤ types.MAX_RATE) × (den ≤ types.MAX_RATE) }
+    ensures { result ≡ specs.sample_at frame sample_rate num den }
+{
+    frame * sample_rate * den / num
+}
+
+/// Las muestras que dura un tramo. Dos tramos seguidos nunca dejan hueco ni se pisan.
+pub fn samples_between(start: u64, end: u64, sample_rate: u64, num: u64, den: u64) -> u64
+    requires order { start ≤ end }
+    requires bounds { (end ≤ types.MAX_FRAMES) × (sample_rate ≤ types.MAX_RATE) }
+    requires rate { (0 < num) × (num ≤ types.MAX_RATE) × (den ≤ types.MAX_RATE) }
+    ensures exact {
+        specs.sample_at start sample_rate num den + result ≡ specs.sample_at end sample_rate num den
+    }
+{
+    let first = sample_at(start, sample_rate, num, den);
+    let last = sample_at(end, sample_rate, num, den);
+    prove! { first ≤ last };
+    last - first
+}
+
+/// El cuadro que se ve en un instante dado en milisegundos.
+pub fn frame_at_ms(ms: u64, num: u64, den: u64) -> u64
+    requires bounds { ms < 2 ^ 32 }
+    requires rate { (num ≤ types.MAX_RATE) × (0 < den) × (den ≤ types.MAX_RATE) }
+    ensures { result ≡ ms * num / (1000 * den) }
+{
+    ms * num / (1000 * den)
+}

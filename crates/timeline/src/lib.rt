@@ -1,0 +1,113 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! La linea de tiempo. Una pista es una lista de clips y todo se mide en cuadros enteros.
+//!
+//! Los contratos dicen que se ve en cada cuadro despues de cada operacion (`specs/Lib.antt`).
+
+/// Tope de cuadros de una pista y de lo consumido de un original.
+pub const MAX_FRAMES: u64 = 8388608;
+
+/// Un trozo de material en la pista.
+///
+/// En el cuadro `t` de la pista se ve el cuadro `origin + (skip + t - start) * num / den` del original.
+/// Dividir un clip solo cambia `skip`, asi que es exacto a cualquier velocidad.
+#[derive(Clone, Copy)]
+pub struct Clip {
+    /// El elemento del proyecto: archivo, color, volumen y demas.
+    pub item: u32,
+    pub start: u64,
+    pub len: u64,
+    pub origin: u64,
+    pub skip: u64,
+    /// Velocidad, como fraccion.
+    pub num: u32,
+    pub den: u32,
+}
+
+/// Divide en `at` el clip que pase por ahi. Lo que se ve no cambia.
+pub fn split(clips: &[Clip], at: u64) -> Vec<Clip>
+    requires fits { specs.Fits clips.now }
+    ensures exact { result ≡ specs.split at clips.now }
+{
+    let mut done = Vec::new();
+    for &clip in clips {
+        if clip.start < at && at < clip.start + clip.len {
+            let used = at - clip.start;
+            done.push(Clip { len: used, ..clip });
+            done.push(Clip { start: at, len: clip.len - used, skip: clip.skip + used, ..clip });
+        } else {
+            done.push(clip);
+        }
+    }
+    done
+}
+
+/// Quita los cuadros de `from` a `to` y cierra el hueco.
+pub fn remove(clips: &[Clip], from: u64, to: u64) -> Vec<Clip>
+    requires fits { specs.Fits clips.now }
+    requires order { from ≤ to }
+    ensures exact { result ≡ specs.remove from to clips.now }
+{
+    let mut done = Vec::new();
+    for &clip in clips {
+        let end = clip.start + clip.len;
+        if clip.start < from {
+            let stop = if end < from { end } else { from };
+            done.push(Clip { len: stop - clip.start, ..clip });
+        }
+        if to < end {
+            let first = if clip.start < to { to } else { clip.start };
+            done.push(Clip {
+                start: first - (to - from),
+                len: end - first,
+                skip: clip.skip + (first - clip.start),
+                ..clip
+            });
+        }
+    }
+    done
+}
+
+/// Abre un hueco de `size` cuadros en `at`. Lo que sigue se corre.
+pub fn make_room(clips: &[Clip], at: u64, size: u64) -> Vec<Clip>
+    requires fits { specs.Fits clips.now }
+    requires small { size ≤ types.MAX_FRAMES }
+    ensures exact { result ≡ specs.make_room at size clips.now }
+{
+    let mut done = Vec::new();
+    for &clip in clips {
+        let end = clip.start + clip.len;
+        if clip.start < at {
+            let stop = if end < at { end } else { at };
+            done.push(Clip { len: stop - clip.start, ..clip });
+        }
+        if at < end {
+            let first = if clip.start < at { at } else { clip.start };
+            done.push(Clip {
+                start: first + size,
+                len: end - first,
+                skip: clip.skip + (first - clip.start),
+                ..clip
+            });
+        }
+    }
+    done
+}
+
+/// Dice si los clips van en orden, sin pisarse, sin estar vacios y dentro de los topes.
+pub fn is_valid(clips: &[Clip]) -> bool
+    ensures { result ≡ specs.valid 0 clips.now }
+{
+    let mut free = 0;
+    for &clip in clips {
+        if clip.start < free || clip.len == 0 || clip.den == 0 || clip.num == 0
+            || clip.start > MAX_FRAMES || clip.len > MAX_FRAMES - clip.start
+            || clip.skip > MAX_FRAMES || clip.len > MAX_FRAMES - clip.skip
+        {
+            return false;
+        }
+        free = clip.start + clip.len;
+    }
+    true
+}

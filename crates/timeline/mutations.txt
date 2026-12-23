@@ -1,0 +1,10 @@
+src/lib.rt	skip: clip.skip + used, ..clip	skip: clip.skip, ..clip
+src/lib.rt	start: first - (to - from),	start: first,
+src/lib.rt	start: first + size,	start: first,
+src/lib.rt	if clip.start < free ||	if
+src/lib.rt	if clip.start < at && at < clip.start + clip.len	if clip.start <= at && at < clip.start + clip.len
+specs/Lib.antt	max c.start to - back + on	max c.start to + on
+specs/Lib.antt	min (c.start + c.len) from - c.start	c.len
+specs/Laws.antt	shown clips (t + (to - from))	shown clips t
+specs/Laws.antt	shown (split at clips) t ≡ shown clips t	shown (split at clips) t ≡ None
+specs/Lib.antt	skip = c.skip + (at - c.start)	skip = c.skip

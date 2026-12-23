@@ -1,0 +1,47 @@
+# Claqueta
+
+**Un editor de video hecho para que lo use un agente de IA, no una persona.** [English](README.en.md)
+
+Tú pones tus grabaciones, tus fotos, tu guion y tus ideas en una carpeta. Un agente como Claude Code o Codex usa Claqueta
+para cortar, ordenar, titular, subtitular y exportar. Si algo no te gusta, se lo dices con tus palabras y lo corrige sin
+empezar de cero.
+
+> **En construcción.** Todavía no edita videos de principio a fin. Abajo está lo que ya funciona.
+
+## Estado
+
+| Etapa | Qué trae | Estado |
+|---|---|---|
+| 0. Base | Entorno de construcción, conexión con FFmpeg | Lista |
+| 1. Primer video | Importar, cortar, unir y exportar | En curso: el tiempo y la línea de tiempo están listos |
+| 2. Edición por texto | Transcripción, silencios, repeticiones, guion | Pendiente |
+| 3. Imagen | Subtítulos animados, títulos, fotos, formatos | Pendiente |
+| 4. Sonido, color y calidad | Mezcla, volumen, corrección, revisión automática | Pendiente |
+| 5. Agentes | Servidor MCP, guía de oficio, instalador | Pendiente |
+
+## Ideas principales
+
+- **Tus originales nunca se modifican.** Cada edición queda escrita en un proyecto que se puede deshacer.
+- **Todo ocurre en tu computador y sin tarjeta gráfica.** Basta el procesador.
+- **El agente puede mirar lo que hizo.** Cada acción devuelve comprobaciones cortas, y hay vistas previas baratas.
+- **Los cálculos delicados están demostrados.** Que dividir un clip no cambie la imagen, o que quitar un tramo corra todo lo
+  demás exactamente lo debido, no solo se prueba: se demuestra para cualquier caso. Ver [qué está demostrado](docs/PROOFS.md).
+
+## Sobre Rattle
+
+Claqueta está escrita en [Rattle](https://github.com/anthropics/rattle), un lenguaje que Anthropic publicó el 17 de diciembre
+de 2026 como versión de investigación. Sus autores advierten que no tiene mantenimiento ni auditoría de seguridad, que tiene
+fallas conocidas y que no debe usarse en producción. Solo funciona en Linux x86-64 con AVX2. Claqueta hereda esos límites:
+úsala con videos en los que confíes. El trabajo pesado de video lo hace [FFmpeg](https://ffmpeg.org).
+
+## Documentación
+
+- [Cómo está construida](docs/es/arquitectura.md)
+- [Cómo compilarla](docs/es/desarrollo.md)
+- [Qué está demostrado y qué no](docs/PROOFS.md)
+- [Decisiones y sus motivos](docs/decisions/)
+- [Instrucciones para agentes](AGENTS.md) · [Cómo colaborar](CONTRIBUTING.md) · [Cambios](CHANGELOG.md)
+
+## Licencia
+
+[Apache 2.0](LICENSE). Los créditos de terceros están en [NOTICE](NOTICE).

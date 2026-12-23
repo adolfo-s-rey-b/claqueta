@@ -1,0 +1,40 @@
+module(name = "claqueta", version = "0.0.1")
+
+bazel_dep(name = "rattle")
+bazel_dep(name = "rattle_libs")
+bazel_dep(name = "rules_rust", version = "0.74.0")
+
+# tools/dev crea estos enlaces. Ver docs/es/desarrollo.md.
+local_path_override(
+    module_name = "rattle",
+    path = ".rattle/rattle",
+)
+
+local_path_override(
+    module_name = "rattle_libs",
+    path = ".rattle-libs",
+)
+
+# Rattle enlaza con las herramientas de Rust los programas que llaman a C.
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    edition = "2024",
+    extra_exec_rustc_flags = ["-Clink-arg=-fuse-ld=bfd"],
+    extra_rustc_flags = [
+        "-Copt-level=3",
+        "-Clink-arg=-fuse-ld=bfd",
+        "-Clink-arg=-Wl,--build-id=sha1",
+    ],
+    rustfmt_version = "nightly/2026-08-15",
+    sha256s = {
+        "2026-08-15/cargo-nightly-x86_64-unknown-linux-gnu.tar.xz": "cfdcb2028e4510dafc89269d917b8c5e3ae4d2610b4f090ea62b0232a8d9aea6",
+        "2026-08-15/clippy-nightly-x86_64-unknown-linux-gnu.tar.xz": "1c60d9f1ae3c6ff3c0c974ce607f8277b7a841d45b6e8a1c474af62c14c9a374",
+        "2026-08-15/llvm-tools-nightly-x86_64-unknown-linux-gnu.tar.xz": "d7e57ff8ee8cfb433d56e24156ed76059b07c2541e97a8c7520ebc4788dea5ab",
+        "2026-08-15/rust-std-nightly-x86_64-unknown-linux-gnu.tar.xz": "d4a2894d7a6b8728c504edbbb3d55e5fa04cb3f2a9984940cf0185d61104166d",
+        "2026-08-15/rustc-nightly-x86_64-unknown-linux-gnu.tar.xz": "e103cd8488a6460db6df4b4ff091ecab7bd202e396205c49cf30312fda0786a2",
+        "2026-08-15/rustfmt-nightly-x86_64-unknown-linux-gnu.tar.xz": "02b6f65f1cd084e4b7b35de7d80488f6151f7822a8635c4bed150d085956f372",
+    },
+    versions = ["nightly/2026-08-15"],
+)
+use_repo(rust, "rust_toolchains")
+register_toolchains("@rust_toolchains//:all")

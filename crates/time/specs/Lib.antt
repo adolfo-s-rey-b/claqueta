@@ -1,0 +1,7 @@
+pub mod Laws
+
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌/◌
+
+-- La muestra de audio en que empieza un cuadro.
+abbrev pub sample_at : ℕ → ℕ → ℕ → ℕ → ℕ
+sample_at frame sample_rate num den = frame * sample_rate * den / num

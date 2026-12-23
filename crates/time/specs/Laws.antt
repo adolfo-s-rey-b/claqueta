@@ -1,0 +1,19 @@
+-- Leyes de los productos y cocientes que usan las conversiones de tiempo.
+from Prim.Native.Nat use zero
+from RattleGenerated.Prelude use ℕ, ◌*◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Nat use div-mul-le_self, le-div_iff_mul-le, le_trans, mul-le-mul, mul-le-mul_right
+
+pub product_bound : (a b m n : ℕ) → a ≤ m → b ≤ n → a * b ≤ m * n
+product_bound a b m n p q = mul-le-mul p q
+
+pub product3_bound : (a b c l m n : ℕ) → a ≤ l → b ≤ m → c ≤ n → a * b * c ≤ l * m * n
+product3_bound a b c l m n p q r = mul-le-mul (mul-le-mul p q) r
+
+pub quotient_grows : (a b k : ℕ) → zero < k → a ≤ b → a / k ≤ b / k
+quotient_grows a b k k_pos p = (le-div_iff_mul-le k_pos).1 (le_trans (div-mul-le_self a k) p)
+
+-- Un cuadro posterior nunca empieza en una muestra anterior.
+pub sample_grows : (start end rate den num : ℕ) → zero < num → start ≤ end →
+  start * rate * den / num ≤ end * rate * den / num
+sample_grows start end rate den num num_pos p =
+  quotient_grows _ _ num num_pos (mul-le-mul_right den (mul-le-mul_right rate p))

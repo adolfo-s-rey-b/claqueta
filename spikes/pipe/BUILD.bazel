@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "pipe",
+    cc_deps = [],
+    o3 = True,
+    proved = False,
+    deps = [
+        "@rattle//library/std",
+        "@rattle_libs//lib/json:rattle_json",
+        "@rattle_libs//lib/process:rattle_process",
+    ],
+)

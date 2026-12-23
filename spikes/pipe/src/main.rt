@@ -1,0 +1,71 @@
+#![dialect(Rust)]
+
+//! Prueba de viabilidad: leer JSON, abrir FFmpeg y enviarle cuadros por una tuberia.
+
+use rattle_json::{Serde, from_str};
+use rattle_process::{Cancel, Command, Input, Mode};
+
+#[derive(Serde)]
+struct Job {
+    width: usize,
+    height: usize,
+    fps: usize,
+    frames: usize,
+    output: String,
+}
+
+/// Un cuadro RGBA: fondo oscuro y una barra clara que avanza.
+fn draw(job: &Job, index: usize) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(job.width * job.height * 4);
+    let edge = job.width * (index + 1) / job.frames;
+    for _ in 0..job.height {
+        for x in 0..job.width {
+            let level: u8 = if x < edge { 230 } else { 24 };
+            frame.push(level);
+            frame.push(level);
+            frame.push(64);
+            frame.push(255);
+        }
+    }
+    frame
+}
+
+fn main() -> Result<(), String> {
+    let path = std::env::args().nth(1).ok_or("uso: pipe TRABAJO.json")?;
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    let job: Job = from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+
+    let size = format!("{}x{}", job.width, job.height);
+    let rate = format!("{}", job.fps);
+    let mut sent = 0usize;
+    let mut log: Vec<u8> = Vec::new();
+    let exit = Command::builder("/usr/bin/ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s"])
+        .arg(&size)
+        .arg("-r")
+        .arg(&rate)
+        .args(["-i", "pipe:0", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
+        .arg(&job.output)
+        .timeout_ms(120000)
+        .interact(
+            Mode::Pipe,
+            &Cancel::new(),
+            |_pid| Ok(()),
+            || {
+                if sent == job.frames {
+                    return Ok(Input::Close);
+                }
+                sent += 1;
+                Ok(Input::Bytes(draw(&job, sent - 1)))
+            },
+            |_stream, bytes| {
+                log.extend_from_slice(bytes);
+                Ok(())
+            },
+        )?;
+    if !exit.success() {
+        return Err(format!("ffmpeg fallo ({exit:?}): {}", String::from_utf8_lossy(&log)));
+    }
+    println!("{{\"ok\":true,\"frames\":{sent}}}");
+    Ok(())
+}

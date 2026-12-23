@@ -1,0 +1,31 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ◌++◌, ◌≡◌
+from Rattle.claqueta_timeline.crate.given use is_valid-given, make_room-given, remove-given, split-given
+use Rattle.claqueta_timeline.specs as specs
+
+-- Lo hecho mas lo que falta es siempre el resultado entero.
+abbrev pub split {𝓁} : split-given {𝓁, _}
+split = record {
+  loop-clip = λ now. specs.Fits now.clip-iterator
+    × (now.done ++ specs.split now.at now.clip-iterator ≡ specs.split now.at now.clips.now);
+}
+
+abbrev pub remove {𝓁} : remove-given {𝓁, _}
+remove = record {
+  loop-clip = λ now. specs.Fits now.clip-iterator
+    × (now.done ++ specs.remove now.from now.to now.clip-iterator ≡ specs.remove now.from now.to now.clips.now);
+}
+
+abbrev pub make_room {𝓁} : make_room-given {𝓁, _}
+make_room = record {
+  loop-clip = λ now. specs.Fits now.clip-iterator
+    × (now.done ++ specs.make_room now.at now.size now.clip-iterator
+        ≡ specs.make_room now.at now.size now.clips.now);
+}
+
+abbrev pub is_valid {𝓁} : is_valid-given {𝓁, _}
+is_valid = record {
+  loop-clip = λ now. specs.valid now.free now.clip-iterator ≡ specs.valid 0 now.clips.now;
+}

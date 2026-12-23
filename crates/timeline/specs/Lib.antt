@@ -1,0 +1,64 @@
+pub mod Laws
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, leb, ltb, max, min, not, true, ℕ, ⊤,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.claqueta_timeline.types use Clip, MAX_FRAMES
+
+-- El clip ocupa el cuadro `t`.
+abbrev pub covers : Clip → ℕ → Bool
+covers c t = leb c.start t && ltb t (c.start + c.len)
+
+-- El elemento y el cuadro del original que se ven en `t`.
+abbrev pub seen : Clip → ℕ → ℕ × ℕ
+seen c t = (c.item, c.origin + (c.skip + (t - c.start)) * c.num / c.den)
+
+-- Lo que muestra una pista en `t`: su primer clip que lo ocupe, o nada.
+abbrev pub shown : List Clip → ℕ → Option (ℕ × ℕ)
+shown [] _ = None
+shown (c ∷ rest) t = cond (covers c t) (Some (seen c t)) (shown rest t)
+
+-- Cabe en los topes, asi que ninguna suma se desborda.
+abbrev pub Fits : List Clip → Type 0
+Fits [] = ⊤
+Fits (c ∷ rest) = (c.start + c.len ≤ MAX_FRAMES) × (c.skip + c.len ≤ MAX_FRAMES) × Fits rest
+
+-- Clips en orden desde `free`, sin pisarse, con duracion y con velocidad.
+abbrev pub valid : (free : ℕ) → List Clip → Bool
+valid _ [] = true
+valid free (c ∷ rest) =
+  leb free c.start && not (eqb c.len 0) && not (eqb c.den 0) && not (eqb c.num 0)
+    && leb (c.start + c.len) MAX_FRAMES && leb (c.skip + c.len) MAX_FRAMES
+    && valid (c.start + c.len) rest
+
+abbrev pub split_clip : ℕ → Clip → List Clip
+split_clip at c = cond (ltb c.start at && ltb at (c.start + c.len))
+  [ record c { len = at - c.start },
+    record c { start = at; len = c.len - (at - c.start); skip = c.skip + (at - c.start) } ]
+  [ c ]
+
+abbrev pub split : ℕ → List Clip → List Clip
+split _ [] = []
+split at (c ∷ rest) = split_clip at c ++ split at rest
+
+-- La parte de un clip que queda antes de `from`.
+abbrev pub before : ℕ → Clip → List Clip
+before from c = cond (ltb c.start from) [ record c { len = min (c.start + c.len) from - c.start } ] []
+
+-- La parte que empieza en `to`, puesta `back` cuadros antes y `on` despues.
+abbrev pub after : (to back on : ℕ) → Clip → List Clip
+after to back on c = cond (ltb to (c.start + c.len))
+  [ record c {
+      start = max c.start to - back + on;
+      len = c.start + c.len - max c.start to;
+      skip = c.skip + (max c.start to - c.start) } ]
+  []
+
+abbrev pub remove : (from to : ℕ) → List Clip → List Clip
+remove _ _ [] = []
+remove from to (c ∷ rest) = before from c ++ after to (to - from) 0 c ++ remove from to rest
+
+abbrev pub make_room : (at size : ℕ) → List Clip → List Clip
+make_room _ _ [] = []
+make_room at size (c ∷ rest) = before at c ++ after at 0 size c ++ make_room at size rest

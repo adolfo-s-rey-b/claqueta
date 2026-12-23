@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Pruebas que ejecutan programas de verdad. Las demostraciones las hace `bazel build`.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+exec tools/dev python3 -m unittest discover -s tests -p 'test_*.py' -v

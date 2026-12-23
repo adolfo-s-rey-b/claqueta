@@ -1,0 +1,16 @@
+Claqueta
+Copyright 2026 adolfo-s-rey-b and the Claqueta contributors
+
+Built with, but not containing the source of:
+
+- Rattle and AnTT, Copyright 2026 Anthropic PBC, Apache License 2.0
+  https://github.com/anthropics/rattle
+- rattle-libs (json, serde, process), Apache License 2.0 or MIT
+  https://github.com/johnpyp/rattle-libs
+- FFmpeg runs as a separate program under its own license (LGPL or GPL)
+  https://ffmpeg.org
+
+The design for agents follows ideas from Bob (MIT, https://github.com/Bndrwe/bob),
+Kinocut (Apache 2.0, https://github.com/KyaniteLabs/kinocut) and OpenTimelineIO
+(Apache 2.0, https://github.com/AcademySoftwareFoundation/OpenTimelineIO).
+Claqueta is not affiliated with Anthropic or with any of these projects.

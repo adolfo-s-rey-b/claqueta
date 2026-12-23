@@ -1,0 +1,47 @@
+-- Lo que un editor promete de cada operacion, cuadro por cuadro.
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, inl, inr, leb, ltb, max, min, not, refl, true, ℕ, ⊤,
+    ◌&&◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from std.Path use ap, sym, ◌∙◌
+from Rattle.claqueta_timeline.types use Clip, MAX_FRAMES
+from Rattle.claqueta_timeline.specs use
+    Fits, after, before, covers, make_room, remove, seen, shown, split, split_clip, valid
+
+-- Dividir no cambia nada de lo que se ve.
+pub split_keeps : (at : ℕ) (clips : List Clip) (t : ℕ) → shown (split at clips) t ≡ shown clips t
+split_keeps at [] t = refl
+split_keeps at (c ∷ rest) t = grind (split_keeps at rest t)
+
+-- Antes del corte todo sigue igual.
+pub remove_before : (from to : ℕ) (clips : List Clip) (t : ℕ) → from ≤ to → t < from →
+  shown (remove from to clips) t ≡ shown clips t
+remove_before from to [] t p q = refl
+remove_before from to (c ∷ rest) t p q = grind (remove_before from to rest t p q)
+
+-- Despues del corte se ve lo que habia `to - from` cuadros mas adelante.
+pub remove_after : (from to : ℕ) (clips : List Clip) (t : ℕ) → from ≤ to → from ≤ t →
+  shown (remove from to clips) t ≡ shown clips (t + (to - from))
+remove_after from to [] t p q = refl
+remove_after from to (c ∷ rest) t p q = grind (remove_after from to rest t p q)
+
+pub room_before : (at size : ℕ) (clips : List Clip) (t : ℕ) → t < at →
+  shown (make_room at size clips) t ≡ shown clips t
+room_before at size [] t q = refl
+room_before at size (c ∷ rest) t q = grind (room_before at size rest t q)
+
+-- El hueco queda vacio.
+pub room_inside : (at size : ℕ) (clips : List Clip) (t : ℕ) → at ≤ t → t < at + size →
+  shown (make_room at size clips) t ≡ None
+room_inside at size [] t p q = refl
+room_inside at size (c ∷ rest) t p q = grind (room_inside at size rest t p q)
+
+pub room_after : (at size : ℕ) (clips : List Clip) (t : ℕ) → at ≤ t →
+  shown (make_room at size clips) (t + size) ≡ shown clips t
+room_after at size [] t p = refl
+room_after at size (c ∷ rest) t p = grind (room_after at size rest t p)
+
+-- Una pista valida cabe en los topes, asi que las operaciones la aceptan.
+pub valid_fits : (free : ℕ) (clips : List Clip) → valid free clips ≡ true → Fits clips
+valid_fits free [] p = _
+valid_fits free (c ∷ rest) p = (grind, grind, valid_fits (c.start + c.len) rest grind)

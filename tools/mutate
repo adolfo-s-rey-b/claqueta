@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Introduce errores a proposito y exige que las demostraciones los rechacen.
+# Cada linea de crates/MODULO/mutations.txt es:  ARCHIVO<TAB>TEXTO<TAB>REEMPLAZO
+# Trabaja sobre una copia: nunca toca el codigo real.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+exec tools/dev python3 - "$@" <<'PY'
+import pathlib, shutil, subprocess, sys
+work = pathlib.Path("/work"); crates = sys.argv[1:] or sorted(p.parent.name for p in work.glob("crates/*/mutations.txt"))
+bad = total = 0
+for crate in crates:
+    src = work / "crates" / crate
+    for line in (src / "mutations.txt").read_text().splitlines():
+        if not line.strip() or line.startswith("#"): continue
+        name, old, new = line.split("\t")
+        copy = work / "crates" / f"_mutant_{crate}"
+        shutil.rmtree(copy, ignore_errors=True)
+        try:
+            shutil.copytree(src, copy)
+            f = copy / name; text = f.read_text()
+            assert text.count(old) >= 1, f"{crate}: no esta el texto {old!r}"
+            f.write_text(text.replace(old, new, 1))
+            r = subprocess.run(["bazel", "run", "--ui_event_filters=-info", "--noshow_progress", f"//crates/_mutant_{crate}:claqueta_{crate}.dev"],
+                               cwd=work, capture_output=True, text=True)
+            out = r.stdout + r.stderr
+            total += 1
+            # Solo cuenta un rechazo por una meta sin demostrar, no por un error de escritura.
+            ok = r.returncode != 0 and "goal" in out
+            bad += not ok
+            print(("rechazado" if ok else "NO DETECTADO"), crate, repr(old), "->", repr(new))
+            if not ok: print(out[-1500:])
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
+print(f"{total - bad} de {total} errores detectados"); sys.exit(bool(bad))
+PY

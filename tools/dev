@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Ejecuta un comando dentro del entorno aislado de construccion.
+#
+#   tools/dev bazel build //...
+#   tools/dev --red bazel fetch //...    # con internet, solo para descargar dependencias
+#   tools/dev --parar
+#
+# El contenedor solo ve este repositorio y la carpeta del compilador.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+tool=${CLAQUETA_TOOLCHAIN:-$HOME/.cache/claqueta-toolchain}
+name=claqueta-dev
+memory=${CLAQUETA_MEMORY:-6g}
+red=0
+case "${1:-}" in
+  --red) red=1; shift ;;
+  --parar) docker rm -f "$name" > /dev/null; exit 0 ;;
+esac
+[ -x "$tool/dev/rattle/rattle/build/rattle" ] || { echo "dev: falta el compilador en $tool" >&2; exit 1; }
+ln -sfn /toolchain/rattle "$root/.rattle"
+ln -sfn /toolchain/rattle-libs "$root/.rattle-libs"
+if ! docker container inspect "$name" > /dev/null 2>&1; then
+  mkdir -p "$tool/home"
+  docker run -d --init --name "$name" --memory "$memory" --memory-swap "$memory" \
+    --cap-drop ALL --security-opt no-new-privileges \
+    -v "$root:/work" -v "$tool/dev:/toolchain" -v "$tool/home:/home/dev" \
+    claqueta-dev sleep infinity > /dev/null
+  docker network disconnect bridge "$name"
+fi
+[ "$(docker container inspect -f '{{.State.Running}}' "$name")" = true ] || docker start "$name" > /dev/null
+if [ "$red" = 1 ]; then
+  docker network connect bridge "$name" 2> /dev/null || true
+  trap 'docker network disconnect bridge "$name" 2> /dev/null || true' EXIT
+fi
+docker exec -i -w /work "$name" "$@"
