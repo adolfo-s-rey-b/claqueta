@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.2.0 (23 de diciembre de 2026)
 
 - Títulos en bloque, y textos que se escriben, llegan borrosos, letra por letra o con eco. Color, ángulo y salida para cualquier texto.
 - `bars`, `sticker` y 1 872 emojis, también dentro de los textos.

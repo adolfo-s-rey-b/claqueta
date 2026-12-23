@@ -67,6 +67,21 @@ class Mcp(unittest.TestCase):
         self.assertEqual(numbers(out), list(range(30, 60)))
         self.assertEqual(json.loads(undone["result"]["content"][0]["text"])["clips"], [])
 
+    def test_new_elements(self):
+        clip = numbered(self.dir / "a.mp4", 60)
+        wrong, made, frame = talk(
+            use("open", folder=self.p, files=[str(clip)], size="384x216"),
+            use("edit", folder=self.p, edits=[{"op": "append", "media": "a", "fit": "sideways"}]),
+            use("edit", folder=self.p, edits=[
+                {"op": "append", "media": "a", "look": "mono"},
+                {"op": "append", "media": "card", "style": "blocks", "length": 2, "transition": "up"},
+                {"op": "graphic", "kind": "bars", "text": "Datos", "items": ["A", "*B*"], "values": [1, 2], "at": 2, "length": 2},
+                {"op": "graphic", "kind": "sticker", "text": "🎄", "count": 5, "enter": "rain", "at": 0, "length": 1}]),
+            use("look", folder=self.p, at=3.5))[1:]
+        self.assertTrue(wrong["result"]["isError"])
+        for r in (made, frame):
+            self.assertNotIn("isError", r["result"], r)
+
     def test_bad_arguments(self):
         for call in (use("open"), use("open", folder=self.p, filez=[]), use("render", folder=self.p), use("open", folder=5),
                      use("open", folder=self.p, files=["--id"]), use("edit", folder=self.p), use("look", folder=self.p, at=1, count=3),
