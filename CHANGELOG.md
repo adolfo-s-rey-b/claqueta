@@ -1,5 +1,10 @@
 # Cambios
 
+## Sin publicar
+
+- Si whisper se salta un pedazo con voz, `transcribe` lo vuelve a escuchar. Pasaba al repetir una frase varias veces seguidas.
+- `.gitignore` protege también los videos con extensión en mayúsculas, como `.MOV`.
+
 ## 0.1.0 (23 de diciembre de 2026)
 
 - Entorno de construcción aislado y reproducible para Rattle.

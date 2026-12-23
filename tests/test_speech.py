@@ -76,6 +76,29 @@ class Speech(unittest.TestCase):
         self.assertEqual([w["text"] for w in words], ["uno", "dos", "cinco", "seis", "siete", "ocho"])
         self.assertEqual([w["from"] for w in words], [0, 0.25, 0.5, 0.75, 1.0, 1.25])
 
+    def test_skipped_words_are_heard_again(self):
+        """Si whisper se salta una frase, se vuelve a escuchar ese pedazo."""
+        wav = self.dir / "v.wav"
+        subprocess.run(["espeak-ng", "-v", "es-419", "-s", "140", "-m", "-w", str(wav),
+                        "Primero hablamos del ahorro. <break time='900ms'/> Despues viene la segunda idea. <break time='900ms'/> Y al final hay un resumen."],
+                       check=True, capture_output=True)
+        clip = self.dir / "toma.mp4"
+        ff("-f", "lavfi", "-i", "color=gray:s=320x180:r=30", "-i", wav, "-shortest", clip)
+        run("new", self.p, "--size", "320x180"); run("import", self.p, clip)
+        run("transcribe", self.p, "--model", "small")
+        whole = [w["text"] for w in run("transcript", self.p, "toma", "--words")["result"]["words"]]
+        raw = max((self.p / ".claqueta/cache").glob("w-*.json"), key=lambda f: f.stat().st_size)
+        data = json.loads(raw.read_text(errors="replace"))
+        # Se borra de la primera lectura todo lo dicho en la segunda frase.
+        start = next(w["from"] for w in run("transcript", self.p, "toma", "--words")["result"]["words"] if w["text"].lower().startswith("desp"))
+        end = next(w["from"] for w in run("transcript", self.p, "toma", "--words")["result"]["words"] if w["text"].lower() == "y")
+        for s in data["transcription"]:
+            s["tokens"] = [t for t in s["tokens"] if not start - 0.2 <= t["t_dtw"] / 100 - 0.1 < end - 0.3]
+        raw.write_text(json.dumps(data))
+        run("transcribe", self.p, "--model", "small")
+        again = [w["text"].lower() for w in run("transcript", self.p, "toma", "--words")["result"]["words"]]
+        self.assertIn("segunda", " ".join(again)); self.assertGreaterEqual(len(again), len(whole) - 1)
+
     def test_real_transcription(self):
         """Voz sintetica en español por whisper.cpp, con el modelo pequeño."""
         pcm, truth = b"\0\0" * 16000, []
