@@ -62,6 +62,9 @@ whisper.cpp escribe lo que oye, pero ubica cada palabra con hasta 0,3 s de retra
 las pausas y pega a ellas el inicio y el final de cada frase. Los cortes caen así en silencio real. El límite entre voz y silencio se ajusta
 al ruido de cada grabación; si no hay diferencia clara, no se marcan pausas.
 
+Cuando alguien repite una frase varias veces, whisper.cpp puede saltarse intentos, incluso el bueno. Donde hay voz sin palabras, Claqueta vuelve
+a escuchar solo ese pedazo. Aun así puede faltar algo.
+
 El modelo no recibe el guion, para que escriba lo que se dijo y no lo que se debía decir.
 
 ## El clip

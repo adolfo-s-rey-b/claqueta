@@ -93,42 +93,37 @@ pub fn transcribe(dir: &str, p: &Project, id: &str, model: &str, language: &str)
     if language.is_empty() || !language.chars().all(|c| c.is_ascii_alphabetic()) {
         return Err("El idioma va como es, en o auto.".to_string());
     }
-    let stem = format!("{}/w-{}", cache(dir)?, hash(&format!("v1 {} {file} {language}", media.key)));
-    let raw = format!("{stem}.json");
-    if !exists(&raw) {
-        let model = model_file(file)?;
-        let wav = format!("{stem}.wav");
-        let mut args = words("-v error -nostdin -y -f s16le -ac 2 -ar");
-        args.push(format!("{}", p.sample_rate));
-        args.push("-i".to_string());
-        args.push(audio_path(dir, &media.key));
-        args.extend(words("-ac 1 -ar 16000 -c:a pcm_s16le"));
-        args.push(wav.clone());
-        run("ffmpeg", &args)?;
-        // Sin memoria de lo anterior (-mc 0) no se queda repitiendo una frase en grabaciones largas.
-        let mut args = words("-np -nfa -ng -mc 0 -ojf -t");
-        args.push(format!("{}", threads()));
-        for (name, value) in [("-m", model.as_str()), ("-l", language), ("-dtw", *variant),
-            ("-of", &format!("{stem}.parte")), ("-f", wav.as_str())]
-        {
-            args.push(name.to_string());
-            args.push(value.to_string());
+    let model_path = model_file(file)?;
+    let ear = Ear { dir, p, key: &media.key, file, model: &model_path, variant, language };
+    let mut heard = place(&ear.hear(0.0, sound.seconds)?, &sound);
+    // Cuando alguien repite una frase varias veces, whisper se salta intentos. Donde hay voz sin
+    // palabras se vuelve a escuchar solo ese pedazo.
+    for (from, to) in missed(&heard, &sound) {
+        let again: Vec<Word> = place(&ear.hear(from, to)?, &sound).into_iter().filter(|w| w.from >= from && w.from < to).collect();
+        let inside = |w: &Word| w.from >= from && w.from < to;
+        if again.len() > heard.iter().filter(|w| inside(w)).count() {
+            heard.retain(|w| !inside(w));
+            for w in heard.iter_mut() {
+                if w.from < from && w.to > from {
+                    w.to = round(from);
+                }
+            }
+            heard.extend(again);
+            heard.sort_by(|a, b| a.from.total_cmp(&b.from));
+            for i in 1..heard.len() {
+                let next = heard[i].from;
+                if heard[i - 1].to > next {
+                    heard[i - 1].to = next;
+                }
+            }
         }
-        let result = run("whisper-cli", &args);
-        let _ = std::fs::remove_file(&wav);
-        result?;
-        std::fs::rename(format!("{stem}.parte.json"), &raw).map_err(|e| format!("whisper-cli no dejo su resultado: {e}"))?;
     }
-    let bytes = std::fs::read(&raw).map_err(|e| format!("{raw}: {e}"))?;
-    // Un token puede traer media letra con tilde. El texto completo del segmento si esta sano.
-    let text = String::from_utf8_lossy(&bytes).to_string();
-    let output: Output = rattle_json::from_str(&text).map_err(|e| format!("whisper-cli respondio algo inesperado: {e}"))?;
     let t = Transcript {
         media: id.to_string(),
         key: media.key.clone(),
         model: model.to_string(),
         language: language.to_string(),
-        words: place(&rough(&output), &sound),
+        words: heard,
     };
     let folder = format!("{dir}/.claqueta/voz");
     std::fs::create_dir_all(&folder).map_err(|e| format!("{folder}: {e}"))?;
@@ -136,6 +131,93 @@ pub fn transcribe(dir: &str, p: &Project, id: &str, model: &str, language: &str)
     let text = rattle_json::to_string_pretty(&t).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))?;
     Ok(t)
+}
+
+/// Lo necesario para escuchar un original, completo o por pedazos.
+struct Ear<'a> {
+    dir: &'a str,
+    p: &'a Project,
+    key: &'a str,
+    file: &'a str,
+    model: &'a str,
+    variant: &'a str,
+    language: &'a str,
+}
+
+impl<'a> Ear<'a> {
+    /// Lo dicho entre dos segundos, con tiempos del original.
+    fn hear(&self, from: f64, to: f64) -> Result<Vec<(String, f64)>, String> {
+        let part = if from > 0.0 { format!(" {from:.2} {to:.2}") } else { String::new() };
+        let stem = format!("{}/w-{}", cache(self.dir)?, hash(&format!("v1 {} {} {}{part}", self.key, self.file, self.language)));
+        let raw = format!("{stem}.json");
+        if !exists(&raw) {
+            let wav = format!("{stem}.wav");
+            let mut args = words("-v error -nostdin -y -f s16le -ac 2 -ar");
+            args.push(format!("{}", self.p.sample_rate));
+            args.push("-i".to_string());
+            args.push(audio_path(self.dir, self.key));
+            if from > 0.0 {
+                args.extend(words(&format!("-ss {from:.2} -t {:.2}", to - from)));
+            }
+            args.extend(words("-ac 1 -ar 16000 -c:a pcm_s16le"));
+            args.push(wav.clone());
+            run("ffmpeg", &args)?;
+            // Sin memoria de lo anterior (-mc 0) no se queda repitiendo una frase en grabaciones largas.
+            let mut args = words("-np -nfa -ng -mc 0 -ojf -t");
+            args.push(format!("{}", threads()));
+            for (name, value) in [("-m", self.model), ("-l", self.language), ("-dtw", self.variant),
+                ("-of", &format!("{stem}.parte")), ("-f", wav.as_str())]
+            {
+                args.push(name.to_string());
+                args.push(value.to_string());
+            }
+            let result = run("whisper-cli", &args);
+            let _ = std::fs::remove_file(&wav);
+            result?;
+            std::fs::rename(format!("{stem}.parte.json"), &raw).map_err(|e| format!("whisper-cli no dejo su resultado: {e}"))?;
+        }
+        let bytes = std::fs::read(&raw).map_err(|e| format!("{raw}: {e}"))?;
+        // Un token puede traer media letra con tilde. El texto completo del segmento si esta sano.
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let output: Output = rattle_json::from_str(&text).map_err(|e| format!("whisper-cli respondio algo inesperado: {e}"))?;
+        Ok(rough(&output).into_iter().map(|(w, t)| (w, t + from)).collect())
+    }
+}
+
+/// Los pedazos con voz donde no quedo ninguna palabra, o donde una dura demasiado para ser una sola.
+fn missed(heard: &[Word], sound: &Sound) -> Vec<(f64, f64)> {
+    let mut spans: Vec<(f64, f64)> = Vec::new();
+    let mut at = 0.0;
+    for (a, b) in sound.pauses.iter().chain([(sound.seconds, sound.seconds)].iter()) {
+        if *a > at {
+            spans.push((at, *a));
+        }
+        at = *b;
+    }
+    let mut found: Vec<(f64, f64)> = Vec::new();
+    for (i, (a, b)) in spans.iter().enumerate() {
+        let (a, mut b) = (*a, *b);
+        // Sin palabras, o con la primera muy despues de empezar la voz.
+        let first = heard.iter().find(|w| w.from >= a - 0.1 && w.from < b).map(|w| w.from).unwrap_or(b);
+        let empty = first - a > 0.4;
+        // Las cifras escritas con numeros si tardan: "736" son varias palabras.
+        let slow = heard.iter().any(|w| w.from >= a - 0.1 && w.from < b
+            && !w.text.chars().any(|c| c.is_numeric()) && w.to - w.from > 0.7 + 0.08 * w.text.chars().count() as f64);
+        if empty || slow {
+            // Un pedazo muy corto se entiende mejor junto con lo que sigue.
+            if let Some(next) = spans.get(i + 1) {
+                if b - a < 1.5 && next.0 - b < 1.0 && next.1 - a < 28.0 {
+                    b = next.1;
+                }
+            }
+            match found.last_mut() {
+                Some(last) if a - last.1 < 1.5 && b - last.0 < 28.0 => last.1 = last.1.max(b),
+                _ => found.push((a, b)),
+            }
+        }
+    }
+    // Un poco de aire antes y despues, sin llegar a la frase vecina.
+    found.iter().map(|(a, b)| ((a - 0.1).max(0.0), (b + 0.1).min(sound.seconds))).collect()
 }
 
 /// Un hilo por nucleo real: con mas, whisper.cpp no va mas rapido.

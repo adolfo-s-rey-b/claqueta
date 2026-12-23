@@ -25,7 +25,7 @@ Las órdenes son `claqueta ...` en la terminal. Si tienes sus herramientas MCP, 
 1. **Mira lo que hay.** `claqueta new`, `import` y luego `sheet --media` de cada video. Mira la imagen: encuadre, luz, dónde está la cara,
    qué espacio queda libre para textos. Abre también las fotos.
 2. **Escucha.** `transcribe` y `transcript`. Corrige en `.claqueta/voz/NOMBRE.json` los nombres propios y siglas que el modelo oyó mal,
-   porque así saldrán en los subtítulos.
+   porque así saldrán en los subtítulos. Desconfía de años y cifras: si uno no cuadra con el resto, no lo adivines en silencio; dilo al entregar.
 3. **Escribe el plan** en `plan.md`, dentro del proyecto: formato y duración, orden de las partes, qué se quita, qué apoyos van y en qué
    frase, estilo de textos y música. Muéstralo en pocas líneas y **sigue sin esperar respuesta**. Pregunta antes solo si falta algo sin lo
    que el video no puede hacerse.
