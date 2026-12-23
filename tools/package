@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Arma en dist/ el paquete que se publica, su instalador y sus huellas. Antes: tools/dev bazel build //...
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";$/\1/p' crates/cli/src/help.rt)
+name=claqueta-$version-linux-x86_64
+new=$(mktemp -d)
+trap 'rm -rf "${new:?}"' EXIT
+mkdir -p dist "$new/bin" "$new/licenses"
+tools/dev cat bazel-bin/crates/cli/claqueta > "$new/bin/claqueta"
+tools/dev cat /usr/local/bin/whisper-cli > "$new/bin/whisper-cli"
+tools/dev cat /usr/local/share/whisper-LICENSE > "$new/licenses/whisper.cpp.txt"
+tools/dev cat .rattle/LICENSE > "$new/licenses/rattle.txt"
+tools/dev cat .rattle-libs/LICENSE-APACHE > "$new/licenses/rattle-libs.txt"
+tools/dev cat .rattle-libs/lib/svg/LICENSE .rattle-libs/lib/svg/LICENSE-BSD-3-CLAUSE .rattle-libs/lib/rune/LICENSE > "$new/licenses/rune-y-skia.txt"
+cp LICENSE NOTICE "$new/licenses/"
+cp crates/draw/src/fonts/OFL.txt "$new/licenses/fuentes.txt"
+cp -r skills/claqueta "$new/skill"
+cp tools/models "$new/models.sh"
+chmod 0755 "$new" "$new"/bin/*
+# Sin fechas ni usuarios, el mismo contenido da siempre la misma huella.
+tar -C "$new" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=go=rX,u+rw -cf - . | gzip -9n > "dist/$name.tar.gz"
+sum=$(sha256sum "dist/$name.tar.gz" | cut -d' ' -f1)
+sed "s/@VERSION@/$version/; s/@SHA256@/$sum/" tools/install.sh > dist/install.sh
+chmod 0755 dist/install.sh
+cd dist && sha256sum "$name.tar.gz" install.sh > SHA256SUMS && cat SHA256SUMS

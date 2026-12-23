@@ -18,4 +18,7 @@
 - Corrección de color, tablas `.cube` e igualación entre tomas.
 - Comandos `check`, que busca problemas, y `sheet`, una hoja de cuadros con su hora.
 - `level`: la bajada de la música, demostrada.
+- Servidor MCP con ocho herramientas, para clientes de la versión 2026-07-28 y anteriores.
+- `claqueta spec`, guía de oficio para agentes e instalador sin permisos de administrador.
+- Guías para quien pide el video, de instalación y glosario.
 - Prueba de viabilidad: Rattle dibuja cuadros y FFmpeg los convierte en video.

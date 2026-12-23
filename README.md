@@ -7,7 +7,8 @@ para cortar, ordenar, titular, subtitular y exportar. Si algo no te gusta, se lo
 empezar de cero.
 
 > **En construcción.** Ya corta, une y exporta videos, transcribe la voz, elige las tomas según el guion y
-> pone subtítulos, títulos, cifras y fotos. También nivela el sonido, corrige el color y revisa el resultado. Falta conectarla a los agentes.
+> pone subtítulos, títulos, cifras y fotos. También nivela el sonido, corrige el color y revisa el resultado. Los agentes la usan desde la terminal
+> o por MCP. Falta publicar la primera versión.
 
 ![Muestra de títulos, cifras, listas, fotos y subtítulos](docs/imagenes/muestra.jpg)
 
@@ -22,7 +23,8 @@ Cada elemento de la imagen es una línea de JSON sobre un fondo de prueba. Ver [
 | 2. Edición por texto | Transcripción, silencios, repeticiones, guion | Lista; falta probarla con voz real |
 | 3. Imagen | Subtítulos animados, títulos, fotos, formatos | Lista |
 | 4. Sonido, color y calidad | Mezcla, volumen, corrección, revisión automática | Lista |
-| 5. Agentes | Servidor MCP, guía de oficio, instalador | Pendiente |
+| 5. Agentes | Servidor MCP, guía de oficio, instalador | Lista |
+| 6. Versión 0.1.0 | Programa publicado para instalar | Pendiente |
 
 ## Ideas principales
 
@@ -41,12 +43,15 @@ fallas conocidas y que no debe usarse en producción. Solo funciona en Linux x86
 
 ## Documentación
 
+- **[Guía para quien pide el video](docs/es/guia.md)** · [Glosario](docs/es/glosario.md)
+- [Cómo instalarla](docs/es/instalacion.md)
+- [Guía de oficio que leen los agentes](skills/claqueta/SKILL.md)
 - [Comandos](docs/es/comandos.md)
 - [Cómo está construida](docs/es/arquitectura.md)
 - [Cómo compilarla](docs/es/desarrollo.md)
 - [Qué está demostrado y qué no](docs/PROOFS.md)
 - [Decisiones y sus motivos](docs/decisions/)
-- [Instrucciones para agentes](AGENTS.md) · [Cómo colaborar](CONTRIBUTING.md) · [Cambios](CHANGELOG.md)
+- [Instrucciones para agentes que programan](AGENTS.md) · [Cómo colaborar](CONTRIBUTING.md) · [Cambios](CHANGELOG.md)
 
 ## Licencia
 

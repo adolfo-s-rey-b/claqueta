@@ -1,8 +1,8 @@
 """Material sintetico. Cada cuadro lleva su numero en 12 franjas blancas o negras, y cada segundo un pitido."""
-import json, pathlib, struct, subprocess, math
+import json, math, os, pathlib, struct, subprocess
 
 ROOT = pathlib.Path(__file__).parents[1]
-BIN = ROOT / "bazel-bin/crates/cli/claqueta"
+BIN = pathlib.Path(os.environ.get("CLAQUETA_BIN", ROOT / "bazel-bin/crates/cli/claqueta"))
 BITS = 12
 RATE = 48000
 

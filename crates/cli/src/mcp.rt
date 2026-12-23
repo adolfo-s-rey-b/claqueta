@@ -1,0 +1,324 @@
+//! Servidor MCP por la entrada y la salida estandar: ocho herramientas sobre los mismos comandos.
+//!
+//! Atiende a los clientes de la version 2026-07-28, que mandan sus datos en cada mensaje, y a los
+//! anteriores, que empiezan con `initialize`.
+
+use crate::{help, run};
+use rattle_json::{Json, json};
+use std::io::{BufRead, Write};
+
+const MODERN: &str = "2026-07-28";
+/// Las versiones con saludo inicial, de la mas nueva a la mas vieja.
+const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
+
+const GUIDE: &str = "Claqueta edita video por instrucciones. Orden habitual: open, transcribe, suggest, edit, look, check y render. \
+Los tiempos van en segundos. Pide edit con spec=true para leer el formato de las ediciones antes de la primera. \
+Mira siempre el resultado con look antes de entregar. Los originales nunca se modifican.";
+
+struct Fault {
+    code: i64,
+    message: String,
+    data: Option<Json>,
+}
+
+fn fault(code: i64, message: &str) -> Fault {
+    Fault { code, message: message.to_string(), data: None }
+}
+
+/// Atiende mensajes, uno por linea, hasta que se cierre la entrada.
+pub fn serve() {
+    let mut greeted = false;
+    let input = std::io::stdin();
+    for line in input.lock().lines() {
+        let Ok(line) = line else { return };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some(reply) = answer(&line, &mut greeted) else { continue };
+        let mut out = std::io::stdout().lock();
+        if writeln!(out, "{}", reply.encode()).and_then(|_| out.flush()).is_err() {
+            return;
+        }
+    }
+}
+
+fn answer(line: &str, greeted: &mut bool) -> Option<Json> {
+    let message: Json = match rattle_json::from_str(line) {
+        Ok(m) => m,
+        Err(_) => return Some(failure(Json::Null, fault(-32700, "El mensaje no es JSON."))),
+    };
+    let Some(method) = message.get("method").as_str() else {
+        return Some(failure(Json::Null, fault(-32600, "Falta method.")));
+    };
+    // Sin id es un aviso, y los avisos no se responden.
+    let id = message.field("id")?.clone();
+    let params = message.get("params");
+    let modern = params.get("_meta").field(VERSION_KEY).is_some();
+    Some(match serve_one(method, params, modern, greeted) {
+        Ok(mut result) => {
+            if modern {
+                result.put("resultType", rattle_json::s("complete"));
+                result.put("_meta", json!({"io.modelcontextprotocol/serverInfo": about()}));
+            }
+            json!({"jsonrpc": "2.0", "id": id, "result": result})
+        }
+        Err(f) => failure(id, f),
+    })
+}
+
+fn failure(id: Json, f: Fault) -> Json {
+    let mut error = json!({"code": f.code, "message": f.message});
+    if let Some(data) = f.data {
+        error.put("data", data);
+    }
+    json!({"jsonrpc": "2.0", "id": id, "error": error})
+}
+
+fn about() -> Json {
+    json!({"name": "claqueta", "version": help::VERSION})
+}
+
+fn serve_one(method: &str, params: &Json, modern: bool, greeted: &mut bool) -> Result<Json, Fault> {
+    if modern {
+        let asked = params.get("_meta").get(VERSION_KEY).as_str().unwrap_or("");
+        if asked != MODERN {
+            let mut f = fault(-32022, "Unsupported protocol version");
+            f.data = Some(json!({"supported": [MODERN], "requested": asked}));
+            return Err(f);
+        }
+        if params.get("_meta").get(CLIENT_KEY).as_object().is_none() {
+            return Err(fault(-32602, "Falta clientCapabilities en _meta."));
+        }
+    }
+    match method {
+        "initialize" => {
+            let asked = params.get("protocolVersion").as_str().unwrap_or("");
+            let version = if LEGACY.contains(&asked) { asked } else { LEGACY[0] };
+            *greeted = true;
+            Ok(json!({"protocolVersion": version, "capabilities": {"tools": {}}, "serverInfo": about(), "instructions": GUIDE}))
+        }
+        "ping" => Ok(json!({})),
+        _ if !modern && !*greeted => Err(fault(-32602, "Falta _meta con la version del protocolo, o empezar con initialize.")),
+        "server/discover" => Ok(json!({"supportedVersions": [MODERN], "capabilities": {"tools": {}}, "instructions": GUIDE,
+            "ttlMs": 3600000, "cacheScope": "public"})),
+        "tools/list" => {
+            let mut result = json!({"tools": tools()});
+            if modern {
+                result.put("ttlMs", rattle_json::n(3600000));
+                result.put("cacheScope", rattle_json::s("public"));
+            }
+            Ok(result)
+        }
+        "tools/call" => {
+            let name = params.get("name").as_str().unwrap_or("");
+            let empty = json!({});
+            let args = params.field("arguments").unwrap_or(&empty);
+            let Some(tool) = tools().into_iter().find(|t| t.get("name").as_str() == Some(name)) else {
+                return Err(fault(-32602, "No existe esa herramienta."));
+            };
+            Ok(match known(&tool, args).and_then(|_| call(name, args)) {
+                Ok(content) => json!({"content": content}),
+                Err(e) => json!({"content": [{"type": "text", "text": e}], "isError": true}),
+            })
+        }
+        _ => Err(fault(-32601, "No existe ese metodo.")),
+    }
+}
+
+/// Un parametro mal escrito se rechaza: ignorarlo haria creer que funciono.
+fn known(tool: &Json, args: &Json) -> Result<(), String> {
+    let list = args.as_object().ok_or("arguments debe ser un objeto.".to_string())?;
+    let allowed = tool.get("inputSchema").get("properties");
+    for (key, _) in list.iter() {
+        if allowed.field(key).is_none() {
+            return Err(format!("No existe el parametro \"{key}\"."));
+        }
+    }
+    for need in tool.get("inputSchema").get("required").as_array().unwrap_or(&[]) {
+        let key = need.as_str().unwrap_or("");
+        if args.field(key).is_none() {
+            return Err(format!("Falta \"{key}\"."));
+        }
+    }
+    Ok(())
+}
+
+fn tool(name: &str, title: &str, description: &str, reads: bool, properties: Json, required: &[&str]) -> Json {
+    let mut all = properties;
+    all.put("folder", json!({"type": "string", "description": "Carpeta del proyecto, con ruta completa"}));
+    let mut need = vec![rattle_json::s("folder")];
+    need.extend(required.iter().map(|r| rattle_json::s(r)));
+    json!({"name": name, "title": title, "description": description,
+        "inputSchema": {"type": "object", "properties": all, "required": need, "additionalProperties": false},
+        "annotations": {"readOnlyHint": reads, "destructiveHint": false, "openWorldHint": false}})
+}
+
+fn tools() -> Vec<Json> {
+    let text = |d: &str| json!({"type": "string", "description": d});
+    let number = |d: &str| json!({"type": "number", "description": d});
+    let yes = |d: &str| json!({"type": "boolean", "description": d});
+    let list = |d: &str| json!({"type": "array", "items": {"type": "string"}, "description": d});
+    let size = text("Otro formato, como 1920x1080, sin cambiar el proyecto");
+    vec![
+        tool("open", "Abrir", "Abre un proyecto, o lo crea si no existe, e importa archivos. Devuelve el material y los clips.", false,
+            json!({"files": list("Videos, fotos y sonidos, con ruta completa"), "size": text("Solo al crear. 1080x1920 si no se indica"),
+                "fps": text("Solo al crear. 30 si no se indica")}), &[]),
+        tool("transcribe", "Transcribir", "Escribe lo que se dice en el material. Tarda mas o menos lo que dura la grabacion.", false,
+            json!({"media": list("Nombres del material. Sin ellos, todo lo que tenga imagen y voz"), "model": text("turbo o small"),
+                "language": text("es si no se indica")}), &[]),
+        tool("transcript", "Leer lo dicho", "Frases con su tiempo, repeticiones y muletillas, de un original o del video ya editado.", true,
+            json!({"media": text("Sin el, lo que se oye en el video editado"), "words": yes("Agrega el tiempo de cada palabra")}), &[]),
+        tool("suggest", "Proponer cortes", "Propone ediciones sin aplicarlas: con script elige la mejor toma de cada frase; sin el, busca silencios.", true,
+            json!({"script": text("Ruta del guion en texto"), "min": number("Silencio minimo, 0.5 s"), "keep": number("Cuanto dejar, 0.2 s")}), &[]),
+        tool("edit", "Editar", "Aplica ediciones en orden: todas o ninguna. Con spec=true devuelve el formato; con undo=true deshace la ultima.", false,
+            json!({"edits": {"type": "array", "items": {"type": "object"}, "description": "Ediciones, cada una con op"},
+                "undo": yes("Deshace la ultima revision"), "spec": yes("Devuelve la guia del formato")}), &[]),
+        tool("look", "Mirar", "Devuelve una imagen: un cuadro con at, o una hoja de cuadros con su hora.", true,
+            json!({"at": number("Segundo del cuadro"), "from": number("Inicio de la hoja"), "to": number("Final de la hoja"),
+                "count": {"type": "integer", "description": "Cuadros de la hoja, de 1 a 60"}, "media": text("Hoja de un original, sin editar"),
+                "size": size.clone()}), &[]),
+        tool("check", "Revisar", "Busca problemas: negros, palabras cortadas, silencios, textos que no caben, volumen. No reemplaza mirar.", true,
+            json!({"video": text("El video ya producido"), "size": size.clone()}), &[]),
+        tool("render", "Producir", "Produce el video. draft es rapido y pequeno, para revisar.", false,
+            json!({"output": text("Ruta del .mp4"), "draft": yes("Borrador"), "size": size}), &["output"]),
+    ]
+}
+
+/// Agrega `--nombre valor` si ese parametro viene.
+fn option(line: &mut Vec<String>, args: &Json, name: &str) -> Result<(), String> {
+    let value = match args.get(name) {
+        Json::Null => return Ok(()),
+        Json::String(s) => s.clone(),
+        Json::Number(n) => n.as_str().to_string(),
+        Json::Bool(false) => return Ok(()),
+        Json::Bool(true) => {
+            line.push(format!("--{name}"));
+            return Ok(());
+        }
+        _ => return Err(format!("\"{name}\" no tiene el tipo esperado.")),
+    };
+    line.push(format!("--{name}"));
+    line.push(value);
+    Ok(())
+}
+
+fn path(args: &Json, name: &str) -> Result<String, String> {
+    let text = args.get(name).as_str().ok_or(format!("\"{name}\" debe ser un texto."))?;
+    // Los comandos leen como opcion lo que empieza por guiones.
+    Ok(if text.starts_with('-') { format!("./{text}") } else { text.to_string() })
+}
+
+fn names(args: &Json, name: &str) -> Result<Vec<String>, String> {
+    match args.get(name) {
+        Json::Null => Ok(Vec::new()),
+        Json::Array(list) => list.iter()
+            .map(|v| v.as_str().filter(|t| !t.starts_with('-')).map(|t| t.to_string()).ok_or(format!("\"{name}\" es una lista de textos."))).collect(),
+        _ => Err(format!("\"{name}\" es una lista de textos.")),
+    }
+}
+
+fn call(name: &str, args: &Json) -> Result<Vec<Json>, String> {
+    let folder = path(args, "folder")?;
+    let start = |command: &str| vec![command.to_string(), folder.clone()];
+    let mut line;
+    let mut input = None;
+    match name {
+        "open" => {
+            let exists = std::fs::metadata(format!("{folder}/claqueta.json")).is_ok();
+            if exists && (args.field("size").is_some() || args.field("fps").is_some()) {
+                return Err("El proyecto ya existe: size y fps solo sirven al crearlo.".to_string());
+            }
+            if !exists {
+                line = start("new");
+                option(&mut line, args, "size")?;
+                option(&mut line, args, "fps")?;
+                run(line, None)?;
+            }
+            let files = names(args, "files")?;
+            line = start(if files.is_empty() { "show" } else { "import" });
+            line.extend(files);
+        }
+        "transcribe" => {
+            line = start("transcribe");
+            line.extend(names(args, "media")?);
+            option(&mut line, args, "model")?;
+            option(&mut line, args, "language")?;
+        }
+        "transcript" => {
+            line = start("transcript");
+            if args.field("media").is_some() {
+                line.push(path(args, "media")?);
+            }
+            option(&mut line, args, "words")?;
+        }
+        "suggest" => {
+            if args.field("script").is_some() {
+                line = start("script");
+                line.push(path(args, "script")?);
+            } else {
+                line = start("pauses");
+                option(&mut line, args, "min")?;
+                option(&mut line, args, "keep")?;
+            }
+        }
+        "edit" => {
+            if args.get("spec").as_bool() == Some(true) {
+                return Ok(vec![json!({"type": "text", "text": help::SPEC})]);
+            }
+            let undo = args.get("undo").as_bool() == Some(true);
+            match (undo, args.field("edits")) {
+                (true, None) => line = start("undo"),
+                (false, Some(edits)) => {
+                    line = start("apply");
+                    line.push("-".to_string());
+                    input = Some(edits.encode());
+                }
+                _ => return Err("Envia edits, undo=true o spec=true, uno solo.".to_string()),
+            }
+        }
+        "look" => return look(&folder, args),
+        "check" => {
+            line = start("check");
+            if args.field("video").is_some() {
+                line.push(path(args, "video")?);
+            }
+            option(&mut line, args, "size")?;
+        }
+        _ => {
+            line = start("render");
+            line.push(path(args, "output")?);
+            option(&mut line, args, "draft")?;
+            option(&mut line, args, "size")?;
+        }
+    }
+    let text = run(line, input)?;
+    Ok(vec![json!({"type": "text", "text": text})])
+}
+
+/// La imagen va dentro de la respuesta, para que el agente la vea sin abrir archivos.
+fn look(folder: &str, args: &Json) -> Result<Vec<Json>, String> {
+    let file = format!("{folder}/.claqueta/cache/mirar-{}.jpg", std::process::id());
+    let mut line;
+    if let Some(at) = args.field("at") {
+        for other in ["from", "to", "count", "media"] {
+            if args.field(other).is_some() {
+                return Err(format!("\"at\" pide un solo cuadro del video editado y no va con \"{other}\"."));
+            }
+        }
+        let at = at.as_number().ok_or("\"at\" es un numero.".to_string())?.as_str().to_string();
+        line = vec!["frame".to_string(), folder.to_string(), at, file.clone()];
+    } else {
+        line = vec!["sheet".to_string(), folder.to_string(), file.clone()];
+        for name in ["from", "to", "count", "media"] {
+            option(&mut line, args, name)?;
+        }
+    }
+    option(&mut line, args, "size")?;
+    run(line, None)?;
+    let bytes = std::fs::read(&file).map_err(|e| format!("{file}: {e}"));
+    let _ = std::fs::remove_file(&file);
+    let data = rattle_encoding::base64::encode(&bytes?);
+    Ok(vec![json!({"type": "image", "data": data, "mimeType": "image/jpeg"})])
+}

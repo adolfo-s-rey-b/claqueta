@@ -2,51 +2,13 @@
 
 //! claqueta: cada orden responde con un solo JSON.
 
+mod help;
+mod mcp;
+
 use claqueta_render::{Quality, Spoken, frame, import, render, sheet};
 use claqueta_speech::{Phrase, Repeat, Transcript, Word, compare, fillers, phrases, repeats, silences, spoken, transcribe};
 use claqueta_store::{Edit, Project, Track, apply, create, load, save, undo};
 use rattle_json::{Json, json, to_value};
-
-const HELP: &str = "claqueta: editor de video para agentes
-
-  claqueta new CARPETA [--size 1080x1920] [--fps 30]
-  claqueta import CARPETA ARCHIVO... [--id NOMBRE]
-  claqueta apply CARPETA EDICIONES.json      (o - para leer de la entrada)
-  claqueta show CARPETA
-  claqueta transcribe CARPETA [MATERIAL...] [--model turbo|small] [--language es]
-  claqueta transcript CARPETA [MATERIAL] [--words]   sin MATERIAL: lo que se oye en el video editado
-  claqueta script CARPETA GUION.txt                  tomas de cada frase, faltantes y ediciones propuestas
-  claqueta pauses CARPETA [--min 0.5] [--keep 0.2]   silencios del video y ediciones para quitarlos
-  claqueta frame CARPETA SEGUNDOS IMAGEN.png [--size 1920x1080]
-  claqueta sheet CARPETA HOJA.jpg [--media MATERIAL] [--from 0] [--to 60] [--count 24]
-     varios cuadros con su hora: del video editado, o de un original con --media
-  claqueta check CARPETA [VIDEO.mp4]                 problemas del proyecto y del video producido
-  claqueta render CARPETA SALIDA.mp4 [--draft] [--size 1920x1080]
-  claqueta undo CARPETA
-
---size en frame y render saca otro formato del mismo proyecto, sin cambiarlo.
-
-Ediciones: una lista JSON. Los tiempos van en segundos; posiciones y anchos, de 0 a 1.
-  {\"op\":\"append\",\"media\":\"toma-1\",\"from\":2.5,\"to\":9}      agrega al final
-  {\"op\":\"insert\",\"at\":4,\"media\":\"toma-2\"}              mete en medio y corre lo demas
-  {\"op\":\"overlay\",\"at\":3,\"media\":\"foto\",\"length\":2}     tapa la imagen; la voz sigue
-     con width (y x, y, radius) es un recuadro; enter: none, fade o slide
-  {\"op\":\"sound\",\"at\":0,\"media\":\"musica\",\"volume_db\":-18}  suena debajo
-  {\"op\":\"graphic\",\"at\":1,\"length\":3,\"kind\":\"title\",\"text\":\"Tres *ideas*\"}
-     title, note: text   name: text, detail   list: text, items
-     number: start_value, end_value, decimals, prefix, suffix, text   todos: y, size, enter
-  {\"op\":\"captions\",\"style\":\"word\"}                    word, box, plain o none; y, size, upper, most_words
-  {\"op\":\"progress\",\"show\":true}                       barra de avance
-  {\"op\":\"loudness\",\"target\":-14}                    volumen final en LUFS; 0 lo deja como salga
-  {\"op\":\"roll\",\"at\":8,\"seconds\":0.4}               mueve el corte de la imagen, no el de la voz
-  {\"op\":\"remove\",\"from\":5,\"to\":6.2}                  quita y cierra el hueco
-  {\"op\":\"split\",\"at\":7}   {\"op\":\"gap\",\"at\":7,\"length\":1}
-  {\"op\":\"set\",\"at\":8,\"track\":\"video0\",\"zoom\":1.2}      cambia lo que hay en ese momento
-  {\"op\":\"delete\",\"at\":8,\"track\":\"graphics0\"}           lo quita sin mover lo demas
-Los clips aceptan speed, fit, focus_x, focus_y, volume_db, zoom, zoom_to, transition (cut, fade, slide, zoom, flash)
-y transition_seconds. Sonido: clean (quita ruido), even (nivela), duck (baja al hablar). Color: exposure (-3 a 3),
-contrast, saturation y warmth (-1 a 1, 0 no cambia nada), lut (archivo .cube) y like (se parece a otro material).
-";
 
 struct Args {
     plain: Vec<String>,
@@ -77,10 +39,10 @@ fn length(name: &str, text: &Option<String>, usual: f64) -> Result<f64, String> 
     if v >= 0.0 && v <= 60.0 { Ok(v) } else { Err(format!("{name} debe estar entre 0 y 60 segundos.")) }
 }
 
-fn args() -> Result<Args, String> {
-    let mut a = Args { plain: Vec::new(), size: None, fps: None, id: None, model: None, language: None, least: None, keep: None, media: None, from: None, to: None, count: None,
-        draft: false, words: false };
-    let mut all = std::env::args().skip(1);
+fn args(all: Vec<String>) -> Result<Args, String> {
+    let mut a = Args { plain: Vec::new(), size: None, fps: None, id: None, model: None, language: None, least: None, keep: None,
+        media: None, from: None, to: None, count: None, draft: false, words: false };
+    let mut all = all.into_iter();
     while let Some(word) = all.next() {
         match word.as_str() {
             "--draft" => a.draft = true,
@@ -244,11 +206,18 @@ fn resized(dir: &str, size: &Option<String>) -> Result<Project, String> {
     Ok(p)
 }
 
-fn run() -> Result<String, String> {
-    let a = args()?;
+/// Cumple una orden. `input` reemplaza la entrada estandar.
+pub fn run(all: Vec<String>, input: Option<String>) -> Result<String, String> {
+    // Es lo primero que se intenta con un programa desconocido.
+    if all.iter().any(|w| w == "--help" || w == "-h") {
+        return Ok(help::COMMANDS.to_string());
+    }
+    let a = args(all)?;
     let words: Vec<&str> = a.plain.iter().map(|w| w.as_str()).collect();
     match words.as_slice() {
-        [] | ["help"] => Ok(HELP.to_string()),
+        [] | ["help"] | ["help", ..] => Ok(help::COMMANDS.to_string()),
+        ["spec"] => Ok(help::SPEC.to_string()),
+        ["version"] => Ok(json!({"ok": true, "version": help::VERSION}).encode()),
         ["new", dir] => {
             let (w, h) = pair(a.size.as_deref().unwrap_or("1080x1920")).ok_or("--size va como 1080x1920.".to_string())?;
             let (num, den) = rate(a.fps.as_deref().unwrap_or("30")).ok_or("--fps va como 30 o 29.97.".to_string())?;
@@ -267,7 +236,9 @@ fn run() -> Result<String, String> {
             Ok(show(&p)?.encode())
         }
         ["apply", dir, file] => {
-            let text = if *file == "-" {
+            let text = if let (Some(text), "-") = (&input, *file) {
+                text.clone()
+            } else if *file == "-" {
                 std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?
             } else {
                 std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?
@@ -387,7 +358,12 @@ fn run() -> Result<String, String> {
 }
 
 fn main() {
-    match run() {
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if all == ["mcp"] {
+        mcp::serve();
+        return;
+    }
+    match run(all, None) {
         Ok(text) => println!("{text}"),
         Err(e) => {
             println!("{}", json!({"ok": false, "error": e}).encode());

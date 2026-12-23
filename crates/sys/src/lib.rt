@@ -6,8 +6,17 @@ use rattle_process::{Cancel, Command, Exit, Input, Mode, Stream};
 
 const HOUR_MS: u64 = 3600000;
 
-/// Busca un programa en PATH y da su ruta completa.
+/// Busca un programa junto a claqueta o en PATH, y da su ruta completa.
 pub fn find(program: &str) -> Result<String, String> {
+    // La version instalada trae whisper-cli en su propia carpeta.
+    if let Ok(me) = std::fs::read_link("/proc/self/exe") {
+        if let Some(folder) = me.parent() {
+            let path = format!("{}/{program}", folder.display());
+            if std::fs::metadata(&path).map(|m| m.is_file()).unwrap_or(false) {
+                return Ok(path);
+            }
+        }
+    }
     let folders = std::env::var("PATH").unwrap_or("/usr/local/bin:/usr/bin:/bin".to_string());
     for folder in folders.split(':') {
         if folder.starts_with('/') {

@@ -1,6 +1,6 @@
 # Instrucciones para agentes que programan Claqueta
 
-Esta guía es para trabajar en el código. La guía para editar videos llegará en `skills/claqueta/`.
+Esta guía es para trabajar en el código. Para editar videos, lee [`skills/claqueta/SKILL.md`](skills/claqueta/SKILL.md).
 
 ## Reglas
 
@@ -19,6 +19,9 @@ tools/setup                    # una vez
 tools/prove timeline           # demostraciones de un módulo, en segundos
 tools/mutate timeline          # introduce errores y exige que se rechacen
 tools/dev bazel build //...    # veredicto completo
+tools/test                     # pruebas con videos de verdad
+tools/package                  # paquete e instalador, en dist/
+tools/try-install              # instala ese paquete en una carpeta vacía
 ```
 
 Lee las guías de `skills/rattle` y `skills/antt` del repositorio de Rattle antes de escribir contratos.

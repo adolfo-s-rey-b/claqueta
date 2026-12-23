@@ -115,7 +115,7 @@ fn ducking(all: &[Voice], total: u64, rate: u64) -> Result<Vec<u64>, String> {
 pub fn measure(input: Vec<String>) -> Result<(f64, f64), String> {
     let mut args = words("-v info -nostats -hide_banner -nostdin");
     args.extend(input);
-    args.extend(words("-vn -af ebur128=peak=true:framelog=quiet -f null -"));
+    args.extend(words("-vn -af ebur128=peak=true:framelog=verbose -f null -"));
     let log = claqueta_sys::report("ffmpeg", &args)?;
     let read = |name: &str| -> Option<f64> {
         let line = log.lines().rev().find(|l| l.trim().starts_with(name))?;

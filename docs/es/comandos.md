@@ -12,6 +12,8 @@ claqueta render video final.mp4
 claqueta undo video
 ```
 
+`claqueta spec` muestra esta misma guía y `claqueta help`, el resumen.
+
 `import` da a cada archivo un nombre corto, que aparece en `media`. `show` enseña el material y los clips.
 
 ## Ediciones
