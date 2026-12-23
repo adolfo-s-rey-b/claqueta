@@ -1,0 +1,170 @@
+#![dialect(Rust)]
+
+//! El proyecto en disco: material, pistas, operaciones e historial.
+
+mod disk;
+mod ops;
+
+pub use disk::{create, load, save, undo};
+pub use ops::{Edit, Report, apply};
+
+use claqueta_timeline::Clip;
+use rattle_json::Serde;
+
+pub const VERSION: u32 = 1;
+
+#[derive(Serde, Clone)]
+pub struct Project {
+    pub version: u32,
+    /// Cuantos cambios lleva. Sirve para el historial.
+    pub revision: u64,
+    pub fps_num: u64,
+    pub fps_den: u64,
+    pub sample_rate: u64,
+    pub width: u64,
+    pub height: u64,
+    pub media: Vec<Media>,
+    pub items: Vec<Item>,
+    /// De abajo hacia arriba: la primera es la principal y las demas la tapan.
+    pub video: Vec<Track>,
+    pub audio: Vec<Track>,
+}
+
+/// Un archivo original. Nunca se modifica.
+#[derive(Serde, Clone)]
+pub struct Media {
+    pub id: String,
+    pub path: String,
+    /// Identifica el archivo por ruta, tamano y fecha.
+    pub key: String,
+    pub frames: u64,
+    pub width: u64,
+    pub height: u64,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+/// Como se muestra un clip. Los trozos de un clip dividido comparten el suyo.
+#[derive(Serde, Clone)]
+pub struct Item {
+    pub media: String,
+    /// "fill" llena el cuadro y recorta; "fit" muestra todo con bordes.
+    pub fit: String,
+    /// Punto de interes del original al recortar, de 0 a 1.
+    pub focus_x: f64,
+    pub focus_y: f64,
+    pub volume_db: f64,
+}
+
+#[derive(Serde, Clone)]
+pub struct Track {
+    pub clips: Vec<ClipRecord>,
+}
+
+#[derive(Serde, Clone, PartialEq)]
+pub struct ClipRecord {
+    pub item: u32,
+    pub start: u64,
+    pub len: u64,
+    pub origin: u64,
+    pub skip: u64,
+    pub num: u32,
+    pub den: u32,
+}
+
+impl ClipRecord {
+    pub fn to_clip(&self) -> Clip {
+        Clip {
+            item: self.item,
+            start: self.start,
+            len: self.len,
+            origin: self.origin,
+            skip: self.skip,
+            num: self.num,
+            den: self.den,
+        }
+    }
+
+    pub fn from_clip(c: &Clip) -> ClipRecord {
+        ClipRecord {
+            item: c.item,
+            start: c.start,
+            len: c.len,
+            origin: c.origin,
+            skip: c.skip,
+            num: c.num,
+            den: c.den,
+        }
+    }
+}
+
+impl Track {
+    pub fn to_clips(&self) -> Vec<Clip> {
+        self.clips.iter().map(|c| c.to_clip()).collect()
+    }
+
+    pub fn from_clips(clips: &[Clip]) -> Track {
+        Track { clips: clips.iter().map(|c| ClipRecord::from_clip(c)).collect() }
+    }
+
+    pub fn end(&self) -> u64 {
+        self.clips.iter().map(|c| c.start + c.len).max().unwrap_or(0)
+    }
+}
+
+impl Project {
+    pub fn total(&self) -> u64 {
+        let video = self.video.iter().map(|t| t.end()).max().unwrap_or(0);
+        let audio = self.audio.iter().map(|t| t.end()).max().unwrap_or(0);
+        if video > audio { video } else { audio }
+    }
+
+    pub fn seconds(&self, frames: u64) -> f64 {
+        (frames * self.fps_den) as f64 / self.fps_num as f64
+    }
+
+    pub fn find(&self, id: &str) -> Result<&Media, String> {
+        for m in self.media.iter() {
+            if m.id == id {
+                return Ok(m);
+            }
+        }
+        let known: Vec<&str> = self.media.iter().map(|m| m.id.as_str()).collect();
+        Err(format!("No hay material \"{id}\". Hay: {}.", known.join(", ")))
+    }
+
+    /// Exige lo que las operaciones demostradas suponen, tambien si alguien edito el archivo a mano.
+    pub fn check(&self) -> Result<(), String> {
+        if self.version != VERSION {
+            return Err(format!("El proyecto es de la version {} y este programa usa la {VERSION}.", self.version));
+        }
+        let limit = claqueta_time::MAX_RATE;
+        if self.fps_num == 0 || self.fps_den == 0 || self.fps_num > limit || self.fps_den > limit {
+            return Err("Los cuadros por segundo no son validos.".to_string());
+        }
+        if self.sample_rate == 0 || self.sample_rate > limit {
+            return Err("La tasa de audio no es valida.".to_string());
+        }
+        if self.width < 16 || self.height < 16 || self.width > 8192 || self.height > 8192
+            || self.width % 2 != 0 || self.height % 2 != 0
+        {
+            return Err("El ancho y el alto deben ser pares, de 16 a 8192.".to_string());
+        }
+        for (name, tracks) in [("video", &self.video), ("audio", &self.audio)] {
+            for (i, track) in tracks.iter().enumerate() {
+                if !claqueta_timeline::is_valid(&track.to_clips()) {
+                    return Err(format!("La pista {name} {i} tiene clips encimados, vacios o demasiado largos."));
+                }
+                for clip in track.clips.iter() {
+                    if clip.item as usize >= self.items.len() || clip.origin > claqueta_timeline::MAX_FRAMES {
+                        return Err(format!("La pista {name} {i} tiene un clip danado."));
+                    }
+                }
+            }
+        }
+        for item in self.items.iter() {
+            self.find(&item.media)?;
+        }
+        Ok(())
+    }
+}

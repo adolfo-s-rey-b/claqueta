@@ -1,0 +1,174 @@
+//! Importar: medir un original y sacar una copia de trabajo con cuadros constantes.
+
+use crate::{cache, exists, hash, make};
+use claqueta_store::{Media, Project};
+use claqueta_sys::{run, words};
+use rattle_json::{Json, Serde};
+
+#[derive(Serde)]
+struct Probe {
+    #[serde(default)]
+    streams: Vec<Stream>,
+}
+
+#[derive(Serde)]
+struct Stream {
+    codec_type: Option<String>,
+    width: Option<u64>,
+    height: Option<u64>,
+    color_transfer: Option<String>,
+    nb_frames: Option<String>,
+    disposition: Option<Json>,
+}
+
+fn probe(path: &str) -> Result<Probe, String> {
+    let mut args = words("-v error -show_streams -of json");
+    args.push(path.to_string());
+    let out = run("ffprobe", &args).map_err(|e| format!("No puedo leer {path} como video o audio. {e}"))?;
+    let text = String::from_utf8_lossy(&out).to_string();
+    rattle_json::from_str(&text).map_err(|e| format!("ffprobe respondio algo inesperado sobre {path}: {e}"))
+}
+
+fn is_cover(s: &Stream) -> bool {
+    match &s.disposition {
+        Some(d) => d.field("attached_pic").and_then(|v| v.as_i64()) == Some(1),
+        None => false,
+    }
+}
+
+pub fn video_path(dir: &str, key: &str) -> String {
+    format!("{dir}/.claqueta/cache/m-{key}.mp4")
+}
+
+pub fn audio_path(dir: &str, key: &str) -> String {
+    format!("{dir}/.claqueta/cache/m-{key}.pcm")
+}
+
+/// Agrega un original al proyecto. Devuelve su identificador.
+pub fn import(dir: &str, p: &mut Project, path: &str, id: Option<String>) -> Result<String, String> {
+    let full = std::fs::canonicalize(path).map_err(|e| format!("No encuentro {path}: {e}"))?;
+    let full = full.to_str().ok_or("La ruta tiene letras que no puedo leer.".to_string())?.to_string();
+    let meta = std::fs::metadata(&full).map_err(|e| format!("{full}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{full} no es un archivo."));
+    }
+    let date = meta.modified().ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos() as u64).unwrap_or(0);
+    let key = hash(&format!("v1 {full} {} {date} {}/{} {}", meta.len(), p.fps_num, p.fps_den, p.sample_rate));
+    for m in p.media.iter() {
+        if m.key == key {
+            return Ok(m.id.clone());
+        }
+    }
+    let id = match id {
+        Some(id) => id,
+        None => fresh_id(p, &full),
+    };
+    if p.media.iter().any(|m| m.id == id) {
+        return Err(format!("Ya hay material llamado \"{id}\"."));
+    }
+
+    let found = probe(&full)?;
+    let mut picture = None;
+    let mut sound = false;
+    for s in found.streams.iter() {
+        match s.codec_type.as_deref() {
+            Some("video") if picture.is_none() && !is_cover(s) => picture = Some(s),
+            Some("audio") => sound = true,
+            _ => {}
+        }
+    }
+    if picture.is_none() && !sound {
+        return Err(format!("{full} no tiene imagen ni sonido."));
+    }
+    cache(dir)?;
+
+    let (mut frames, mut width, mut height) = (0, 0, 0);
+    if let Some(s) = picture {
+        let copy = video_path(dir, &key);
+        if !exists(&copy) {
+            conform(p, &full, s, &copy)?;
+        }
+        for s in probe(&copy)?.streams.iter() {
+            frames = s.nb_frames.as_deref().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+            width = s.width.unwrap_or(0);
+            height = s.height.unwrap_or(0);
+        }
+    }
+    if sound {
+        let copy = audio_path(dir, &key);
+        if !exists(&copy) {
+            let mut args = words("-v error -nostdin -y -i");
+            args.push(full.clone());
+            args.extend(words("-map 0:a:0 -af aresample=async=1:first_pts=0 -ac 2 -f s16le -ar"));
+            args.push(format!("{}", p.sample_rate));
+            make(&copy, args)?;
+        }
+        if picture.is_none() {
+            let samples = std::fs::metadata(&copy).map(|m| m.len()).unwrap_or(0) / 4;
+            frames = samples * p.fps_num / (p.sample_rate * p.fps_den);
+        }
+    }
+    if frames == 0 {
+        return Err(format!("{full} esta vacio o es demasiado corto."));
+    }
+    p.media.push(Media {
+        id: id.clone(),
+        path: full,
+        key,
+        frames,
+        width,
+        height,
+        has_video: picture.is_some(),
+        has_audio: sound,
+    });
+    Ok(id)
+}
+
+/// Cuadros constantes, rotacion corregida, color estandar y lado menor de hasta 1440.
+fn conform(p: &Project, full: &str, s: &Stream, copy: &str) -> Result<(), String> {
+    let hdr = matches!(s.color_transfer.as_deref(), Some("smpte2084") | Some("arib-std-b67"));
+    let mut filter = format!("fps={}/{}:start_time=0", p.fps_num, p.fps_den);
+    filter.push_str(",scale=w='trunc(iw*min(1,1440/min(iw,ih))/2)*2':h='trunc(ih*min(1,1440/min(iw,ih))/2)*2':flags=bicubic");
+    if hdr {
+        filter.push_str(",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv");
+    }
+    filter.push_str(",setsar=1,format=yuv420p");
+    let mut args = words("-v error -nostdin -y -i");
+    args.push(full.to_string());
+    args.extend(words("-map 0:V:0 -an -sn -dn -vf"));
+    args.push(filter);
+    args.extend(words("-c:v libx264 -preset veryfast -crf 14 -g 30 -movflags +faststart"));
+    make(copy, args)
+}
+
+/// Un nombre corto a partir del archivo: "Toma 1.MP4" da "toma-1".
+fn fresh_id(p: &Project, full: &str) -> String {
+    let name = full.rsplit('/').next().unwrap_or("material");
+    let stem = match name.rfind('.') {
+        Some(at) if at > 0 => &name[..at],
+        _ => name,
+    };
+    let mut id = String::new();
+    for c in stem.to_lowercase().chars() {
+        if c.is_alphanumeric() {
+            id.push(c);
+        } else if !id.ends_with('-') && !id.is_empty() {
+            id.push('-');
+        }
+    }
+    while id.ends_with('-') {
+        id.pop();
+    }
+    if id.is_empty() {
+        id.push_str("material");
+    }
+    let base = id.clone();
+    let mut n = 2;
+    while p.media.iter().any(|m| m.id == id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
+}

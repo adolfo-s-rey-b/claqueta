@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "claqueta_render",
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/plan:claqueta_plan",
+        "//crates/store:claqueta_store",
+        "//crates/sys:claqueta_sys",
+        "//crates/time:claqueta_time",
+        "//crates/timeline:claqueta_timeline",
+        "@rattle//library/std",
+        "@rattle_libs//lib/json:rattle_json",
+    ],
+)

@@ -5,8 +5,8 @@
 Put your footage, photos, script and ideas in a folder. An agent such as Claude Code or Codex uses Claqueta to cut, order,
 title, caption and export. If you don't like something, say so in plain words and it fixes that without starting over.
 
-> **Work in progress.** It does not edit a video end to end yet. The build environment, the bridge to FFmpeg, exact time and
-> the timeline are done. See the [status table](README.md#estado).
+> **Work in progress.** It imports, cuts, joins and exports video from the command line. Transcription, captions and titles are not
+> there yet. See the [status table](README.md#estado).
 
 - **Originals are never modified.** Edits live in a project file that can be undone.
 - **Everything runs locally on the CPU.** No GPU is needed.

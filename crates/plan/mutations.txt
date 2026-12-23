@@ -1,0 +1,4 @@
+src/lib.rt	from < edge && edge < best	edge < best
+src/lib.rt	at = end;	at = end + 1;
+src/lib.rt	Piece { start: at, end }	Piece { start: 0, end }
+src/lib.rt	while at < total	while at + 1 < total

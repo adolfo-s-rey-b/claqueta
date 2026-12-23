@@ -1,0 +1,25 @@
+pub mod Laws
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, ltb, ℕ, ⊤, ◌&&◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.claqueta_plan.types use Piece
+
+-- El menor borde mayor que `from`, sin pasar de `best`.
+abbrev pub next_edge : (from best : ℕ) → List ℕ → ℕ
+next_edge _ best [] = best
+next_edge from best (e ∷ rest) = next_edge from (cond (ltb from e && ltb e best) e best) rest
+
+-- Los tramos van seguidos de `from` a `to`, sin huecos, sin repetir y sin tramos vacios.
+abbrev pub Tiles : (from to : ℕ) → List Piece → Type 0
+Tiles from to [] = from ≡ to
+Tiles from to (p ∷ rest) = (p.start ≡ from) × (p.start < p.end) × Tiles p.end to rest
+
+-- Ningun borde cae dentro del tramo.
+abbrev pub Clear : (from to : ℕ) → List ℕ → Type 0
+Clear _ _ [] = ⊤
+Clear from to (e ∷ rest) = ((e ≤ from) ⊎ (to ≤ e)) × Clear from to rest
+
+abbrev pub Whole : List ℕ → List Piece → Type 0
+Whole _ [] = ⊤
+Whole edges (p ∷ rest) = Clear p.start p.end edges × Whole edges rest

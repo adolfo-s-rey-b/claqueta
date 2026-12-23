@@ -12,6 +12,9 @@ Una prueba normal revisa unos ejemplos. Una demostración cubre todos los casos 
 | `timeline` | Al quitar un tramo, lo anterior queda igual y lo posterior se adelanta justo lo quitado | `remove_before`, `remove_after` |
 | `timeline` | Al abrir un hueco, queda vacío y lo posterior se atrasa justo su tamaño | `room_before`, `room_inside`, `room_after` |
 | `timeline` | Una pista aceptada por `is_valid` está en orden, sin clips vacíos ni encimados, y cabe en los topes | `valid`, `valid_fits` |
+| `timeline` | El cuadro del original que se pide a FFmpeg es justo el que dice la especificación | `source_frame` |
+| `plan` | Los tramos cubren todo el video una sola vez, sin huecos ni repeticiones | `pieces` (`Tiles`) |
+| `plan` | Ningún borde de clip cae dentro de un tramo, así que cada tramo muestra siempre lo mismo | `pieces` (`Whole`) |
 
 Estos módulos además terminan siempre, no fallan y no acceden a memoria ajena. Aplicar la misma operación a la pista de imagen y a
 la de voz las mueve igual, por lo que no se desfasan. Eso se sigue de los teoremas, pero aún no hay uno que lo diga para un proyecto entero.
@@ -22,6 +25,8 @@ la de voz las mueve igual, por lo que no se desfasan. Eso se sigue de los teorem
 
 ## No demostrado
 
+- `store`, `render` y `cli`: leen el proyecto, eligen el clip visible y arman las órdenes. Antes de llamar a una función demostrada
+  revisan lo que ella supone, pero nadie demuestra que lo hagan bien. Lo cubren las pruebas de `tests/`.
 - Todo lo que toca FFmpeg, archivos o procesos: Rattle no puede razonar sobre programas ajenos.
 - `rattle-libs` (JSON y procesos), que se compila sin demostraciones.
 - El compilador mismo y la traducción inicial del código. Ver el

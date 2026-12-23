@@ -10,8 +10,25 @@ Lo que abre programas o archivos queda en un módulo pequeño, porque no se pued
 | Módulo | Función | Estado |
 |---|---|---|
 | `crates/time` | Cuadros, muestras y milisegundos exactos | Listo |
-| `crates/timeline` | Pistas y clips | Dividir, quitar, abrir hueco y validar |
-| `script`, `captions`, `anim`, `raster`, `plan`, `store`, `sys`, `cli`, `mcp` | Ver el [plan](../decisions/0001-alcance.md) | Pendientes |
+| `crates/timeline` | Pistas y clips: dividir, quitar, abrir hueco y validar | Listo |
+| `crates/plan` | Partir el video en tramos independientes | Listo |
+| `crates/sys` | Abrir FFmpeg y otros programas | Listo |
+| `crates/store` | Proyecto, operaciones, historial y deshacer | Listo |
+| `crates/render` | Importar, producir tramos, mezclar audio y unir | Listo |
+| `crates/cli` | Comandos que responden en JSON | Listo |
+| `script`, `captions`, `anim`, `raster`, `mcp` | Ver el [alcance](../decisions/0001-alcance.md) | Pendientes |
+
+## De los originales al video
+
+1. **Importar.** FFmpeg saca una copia de trabajo con cuadros constantes, rotación corregida, color estándar y lado menor de hasta
+   1440 píxeles, más el sonido sin comprimir. El original solo se lee.
+2. **Editar.** Cada lote de operaciones se aplica entero o no se aplica, y guarda una revisión en `.claqueta/historial`.
+3. **Tramos.** El video se corta en cada borde de clip. Cada tramo se produce aparte y se guarda según su contenido; mover un
+   clip no obliga a rehacerlo.
+4. **Sonido.** Rattle mezcla muestra por muestra, con rampas de 5 ms en los cortes para que no suenen clics.
+5. **Unir.** Los tramos se juntan sin volver a comprimir y se agrega el sonido.
+
+La caché reconoce un original por su ruta, tamaño y fecha, no por su contenido completo.
 
 ## El clip
 

@@ -111,3 +111,13 @@ pub fn is_valid(clips: &[Clip]) -> bool
     }
     true
 }
+
+/// El cuadro del original que se ve en el cuadro `at` de la pista.
+pub fn source_frame(clip: &Clip, at: u64) -> u64
+    requires inside { specs.covers clip.now at ≡ true }
+    requires fits { specs.Fits [ clip.now ] }
+    requires small { (clip.now.origin ≤ types.MAX_FRAMES) × (0 < clip.now.den) }
+    ensures { result ≡ (specs.seen clip.now at).1 }
+{
+    clip.origin + (clip.skip + (at - clip.start)) * clip.num as u64 / clip.den as u64
+}

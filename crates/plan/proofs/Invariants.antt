@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ◌-◌, ◌≡◌, ◌≤◌
+from Rattle.claqueta_plan.crate.given use next_edge-given, pieces-given
+use Rattle.claqueta_plan.specs as specs
+
+abbrev pub next_edge {𝓁} : next_edge-given {𝓁, _}
+next_edge = record {
+  loop-edge = λ now. specs.next_edge now.from now.best now.edge-iterator
+    ≡ specs.next_edge now.from now.total now.edges.now;
+}
+
+abbrev pub pieces {𝓁} : pieces-given {𝓁, _}
+pieces = record {
+  loop-at = λ now. (now.at ≤ now.total) × specs.Tiles 0 now.at now.done × specs.Whole now.edges.now now.done;
+  loop-at-measure = λ now. now.total - now.at;
+}
