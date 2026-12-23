@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "claqueta_draw",
+    srcs = glob(["src/**"]),
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//crates/anim:claqueta_anim",
+        "//crates/captions:claqueta_captions",
+        "//crates/raster:claqueta_raster",
+        "@rattle//library/std",
+        "@rattle_libs//lib/encoding:rattle_encoding",
+        "@rattle_libs//lib/json:rattle_json",
+        "@rattle_libs//lib/rune/font:rune_font",
+        "@rattle_libs//lib/svg:rattle_svg",
+    ],
+)

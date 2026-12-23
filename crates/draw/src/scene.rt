@@ -1,0 +1,183 @@
+//! Que se ve en cada cuadro, y donde.
+
+use crate::text::Sprite;
+use claqueta_anim::{WHOLE, mix, progress, settle};
+use claqueta_raster::{blend_row, scale_row, straighten};
+use std::sync::Arc;
+
+/// Cuadros que duran la entrada y la salida, a 30 por segundo.
+const ENTER: u64 = 8;
+const LEAVE: u64 = 5;
+
+/// Una imagen puesta en pantalla entre dos cuadros.
+#[derive(Clone)]
+pub struct Mark {
+    pub sprite: Arc<Sprite>,
+    /// El ancla, en pixeles.
+    pub x: i64,
+    pub y: i64,
+    pub from: u64,
+    pub to: u64,
+    /// Cuando nace y muere el elemento entero, que puede tener varias imagenes seguidas.
+    pub born: u64,
+    pub dies: u64,
+    /// none, fade, pop, slide o fill.
+    pub enter: &'static str,
+    pub leave: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Box2 {
+    pub x: u64,
+    pub y: u64,
+    pub width: u64,
+    pub height: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Look {
+    mark: usize,
+    x: i64,
+    y: i64,
+    scale: u64,
+    alpha: u32,
+    /// Parte visible del ancho.
+    shown: u64,
+}
+
+pub struct Painter {
+    marks: Vec<Mark>,
+    pub area: Box2,
+    canvas: Vec<u8>,
+    ready: Vec<u8>,
+    last: Option<Vec<Look>>,
+    /// Cuadros por segundo, para que las entradas duren lo mismo a cualquier velocidad.
+    enter: u64,
+    leave: u64,
+    slide: i64,
+}
+
+impl Painter {
+    /// Prepara lo que se ve entre `from` y `to`. No hay nada que pintar si devuelve None.
+    pub fn new(all: Vec<Mark>, from: u64, to: u64, width: u64, height: u64, fps: f64) -> Option<Painter> {
+        let marks: Vec<Mark> = all.into_iter().filter(|m| m.from < to && from < m.to).collect();
+        let slide = (width.min(height) / 12) as i64;
+        let (mut x0, mut y0, mut x1, mut y1) = (width as i64, height as i64, 0i64, 0i64);
+        for m in marks.iter() {
+            let side = if m.enter == "slide" { slide } else { 0 };
+            x0 = x0.min(m.x + m.sprite.dx - side);
+            y0 = y0.min(m.y + m.sprite.dy);
+            x1 = x1.max(m.x + m.sprite.dx + m.sprite.width as i64);
+            y1 = y1.max(m.y + m.sprite.dy + m.sprite.height as i64);
+        }
+        // Lados pares: el color del video se guarda cada dos pixeles.
+        x0 = x0.max(0) / 2 * 2;
+        y0 = y0.max(0) / 2 * 2;
+        x1 = (x1.min(width as i64) + 1) / 2 * 2;
+        y1 = (y1.min(height as i64) + 1) / 2 * 2;
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let area = Box2 { x: x0 as u64, y: y0 as u64, width: (x1 - x0) as u64, height: (y1 - y0) as u64 };
+        let size = (area.width * area.height * 4) as usize;
+        let frames = |n: u64| ((n as f64 * fps / 30.0 + 0.5) as u64).max(1);
+        Some(Painter { marks, area, canvas: vec![0; size], ready: vec![0; size], last: None,
+            enter: frames(ENTER), leave: frames(LEAVE), slide })
+    }
+
+    fn look(&self, i: usize, t: u64) -> Option<Look> {
+        let m = &self.marks[i];
+        if t < m.from || t >= m.to {
+            return None;
+        }
+        let mut one = Look { mark: i, x: m.x, y: m.y, scale: WHOLE, alpha: 256, shown: WHOLE };
+        let p = settle(progress(t.saturating_sub(m.born) + 1, self.enter));
+        match m.enter {
+            "fade" => one.alpha = mix(0, 256, p) as u32,
+            "pop" => {
+                one.alpha = mix(0, 256, p) as u32;
+                one.scale = mix(WHOLE * 3 / 4, WHOLE, p);
+            }
+            "slide" => {
+                one.alpha = mix(0, 256, p) as u32;
+                one.x -= mix(self.slide as u64, 0, p) as i64;
+            }
+            // Palabra activa: un golpe corto, sin transparencia.
+            "beat" => one.scale = mix(WHOLE * 9 / 10, WHOLE, settle(progress(t.saturating_sub(m.born) + 1, self.enter / 2 + 1))),
+            // Barra de avance: se llena durante toda su vida.
+            "fill" => one.shown = progress(t.saturating_sub(m.born) + 1, (m.dies - m.born).max(1)),
+            _ => {}
+        }
+        if m.leave && t + self.leave >= m.dies {
+            let left = m.dies.saturating_sub(t + 1);
+            one.alpha = one.alpha * mix(0, 256, progress(left, self.leave)) as u32 / 256;
+        }
+        Some(one)
+    }
+
+    /// Los pixeles RGBA del cuadro `t`. El dato dice si cambio frente al anterior.
+    pub fn frame(&mut self, t: u64) -> &[u8] {
+        let looks: Vec<Look> = (0..self.marks.len()).filter_map(|i| self.look(i, t)).collect();
+        if self.last.as_ref() != Some(&looks) {
+            self.canvas.fill(0);
+            for look in looks.iter() {
+                let sprite = self.marks[look.mark].sprite.clone();
+                paint(&mut self.canvas, self.area, &sprite, look);
+            }
+            self.ready.copy_from_slice(&self.canvas);
+            straighten(&mut self.ready);
+            self.last = Some(looks);
+        }
+        &self.ready
+    }
+}
+
+fn paint(canvas: &mut [u8], area: Box2, s: &Sprite, look: &Look) {
+    if look.alpha == 0 {
+        return;
+    }
+    let (cw, ch) = (area.width as i64, area.height as i64);
+    let row = (cw * 4) as usize;
+    if look.scale == WHOLE {
+        let (x, y) = (look.x + s.dx - area.x as i64, look.y + s.dy - area.y as i64);
+        let wide = (s.width as u64 * look.shown / WHOLE) as i64;
+        let (first, last) = ((-x).max(0), wide.min(cw - x));
+        if first >= last {
+            return;
+        }
+        for sy in (-y).max(0)..(s.height as i64).min(ch - y) {
+            let from = sy as usize * s.width * 4;
+            let to = (y + sy) as usize * row;
+            blend_row(
+                &mut canvas[to + ((x + first) * 4) as usize..to + ((x + last) * 4) as usize],
+                &s.pixels[from + first as usize * 4..from + last as usize * 4],
+                look.alpha,
+            );
+        }
+        return;
+    }
+    // Crece desde el centro del sprite.
+    let k = look.scale as f64 / WHOLE as f64;
+    let (w, h) = (s.width as f64, s.height as f64);
+    let left = (look.x + s.dx - area.x as i64) as f64 + w * (1.0 - k) / 2.0;
+    let top = (look.y + s.dy - area.y as i64) as f64 + h * (1.0 - k) / 2.0;
+    let x0 = left.ceil().max(0.0) as i64;
+    let x1 = ((left + w * k).floor() as i64).min(cw);
+    let y0 = top.ceil().max(0.0) as i64;
+    let y1 = ((top + h * k).floor() as i64).min(ch);
+    if x0 >= x1 || s.height < 2 {
+        return;
+    }
+    let step = (65536.0 / k) as u64;
+    let from = ((x0 as f64 - left) / k * 65536.0).max(0.0) as u64;
+    for y in y0..y1 {
+        let at = ((y as f64 - top) / k).max(0.0);
+        let line = (at as usize).min(s.height - 2);
+        let fy = ((at - line as f64) * 256.0).min(255.0) as u32;
+        let start = line * s.width * 4;
+        let next = start + s.width * 4;
+        let to = y as usize * row;
+        scale_row(&mut canvas[to + x0 as usize * 4..to + x1 as usize * 4], &s.pixels[start..next],
+            &s.pixels[next..next + s.width * 4], fy, from, step, look.alpha);
+    }
+}

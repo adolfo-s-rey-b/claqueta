@@ -27,6 +27,10 @@ pub fn create(dir: &str, fps_num: u64, fps_den: u64, width: u64, height: u64) ->
         items: Vec::new(),
         video: vec![Track { clips: Vec::new() }],
         audio: vec![Track { clips: Vec::new() }],
+        graphics: Vec::new(),
+        texts: Vec::new(),
+        captions: None,
+        progress_bar: false,
     };
     project.check()?;
     write(dir, &project)?;

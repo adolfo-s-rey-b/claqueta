@@ -1,0 +1,48 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Movimiento con numeros enteros: empieza y termina exactamente donde se pide.
+
+/// El avance completo. Un avance va de 0 a este numero.
+pub const WHOLE: u64 = 4096;
+
+/// Cuanto va de una animacion de `len` cuadros en el cuadro `t`.
+pub fn progress(t: u64, len: u64) -> u64
+    requires some { 0 < len }
+    ensures exact { result ≡ specs.progress t len }
+    ensures inside { result ≤ types.WHOLE }
+{
+    if t >= len {
+        return WHOLE;
+    }
+    if t > 1000000 {
+        return WHOLE;
+    }
+    t * WHOLE / len
+}
+
+/// Arranca rapido y frena al llegar.
+pub fn settle(p: u64) -> u64
+    requires inside { p ≤ types.WHOLE }
+    ensures exact { result ≡ specs.settle p }
+    ensures inside { result ≤ types.WHOLE }
+{
+    let left = WHOLE - p;
+    WHOLE - left * left / WHOLE * left / WHOLE
+}
+
+/// El valor entre `a` y `b` segun el avance.
+pub fn mix(a: u64, b: u64, p: u64) -> u64
+    requires inside { p ≤ types.WHOLE }
+    requires small { (a ≤ types.LARGEST) × (b ≤ types.LARGEST) }
+    ensures exact { result ≡ specs.mix a b p }
+{
+    if a <= b {
+        a + (b - a) * p / WHOLE
+    } else {
+        a - (a - b) * p / WHOLE
+    }
+}
+
+/// El mayor valor que se puede animar.
+pub const LARGEST: u64 = 1125899906842624;

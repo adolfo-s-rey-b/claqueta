@@ -1,0 +1,16 @@
+pub mod Laws
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use List, [], ℕ, ⊤, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from Rattle.claqueta_captions.types use Group
+
+-- Los grupos van seguidos: ninguna palabra se pierde, se repite ni cambia de orden.
+abbrev pub Tiles : (from to : ℕ) → List Group → Type 0
+Tiles from to [] = from ≡ to
+Tiles from to (g ∷ rest) = (g.first ≡ from) × (g.first < g.end) × Tiles g.end to rest
+
+-- Cada grupo respeta el ancho y el numero de palabras. Solo una palabra suelta puede ser mas ancha.
+abbrev pub Fits : (limit most : ℕ) → List Group → Type 0
+Fits limit most [] = ⊤
+Fits limit most (g ∷ rest) =
+  ((g.width ≤ limit) ⊎ (g.end ≡ g.first + 1)) × (g.end ≤ g.first + most) × Fits limit most rest

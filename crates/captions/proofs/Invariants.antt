@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use length, ◌+◌, ◌<◌, ◌≡◌, ◌≤◌, ◌⊎◌, ◌^◌
+from Rattle.claqueta_captions.crate.given use group-given
+use Rattle.claqueta_captions.specs as specs
+
+abbrev pub group {𝓁} : group-given {𝓁, _}
+group = record {
+  loop-word = λ now. (now.first ≤ now.at) × (now.at + length now.word-iterator ≡ length now.words.now)
+    × specs.Tiles 0 now.first now.done × specs.Fits now.limit now.most now.done
+    × (now.at ≤ now.first + now.most)
+    × ((now.width ≤ now.limit) ⊎ (now.at ≡ now.first + 1)) × (now.width < 2 ^ 32);
+}

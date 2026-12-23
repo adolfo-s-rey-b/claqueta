@@ -1,0 +1,12 @@
+pub mod Laws
+
+from RattleGenerated.Prelude use cond, leb, ltb, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌||◌
+
+abbrev pub progress : (t len : ℕ) → ℕ
+progress t len = cond (leb len t || ltb 1000000 t) 4096 (t * 4096 / len)
+
+abbrev pub settle : ℕ → ℕ
+settle p = 4096 - (4096 - p) * (4096 - p) / 4096 * (4096 - p) / 4096
+
+abbrev pub mix : (a b p : ℕ) → ℕ
+mix a b p = cond (leb a b) (a + (b - a) * p / 4096) (a - (a - b) * p / 4096)

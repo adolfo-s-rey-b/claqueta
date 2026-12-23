@@ -28,13 +28,63 @@ tiempos siguientes ya cuentan con el hueco cerrado.
 | `remove` | `from`, `to` | Quita ese tramo del video y cierra el hueco |
 | `split` | `at` | Divide los clips en ese momento |
 | `gap` | `at`, `length` | Abre un hueco negro y en silencio |
-| `set` | `at` y lo que cambie | Ajusta el clip que suena o se ve en ese momento |
+| `set` | `at`, `track` y lo que cambie | Ajusta el clip o el texto que hay en ese momento |
+| `delete` | `at`, `track` | Quita un apoyo, un sonido o un texto sin mover lo demás |
+| `graphic` | `at`, `length`, `kind` | Pone un texto o un dato. Ver abajo |
+| `captions` | `style` | Enciende los subtítulos. `none` los quita |
+| `progress` | `show` | Barra de avance arriba |
 
-`append`, `insert`, `overlay` y `sound` aceptan `speed` (de 0.1 a 20). También aceptan, igual que `set`:
+`track` es el nombre que da `show`: `video0` es la imagen principal, `video1` los apoyos, `audio1` la música, `graphics0` los textos.
 
+Los clips aceptan, igual que `set`:
+
+- `speed`: de 0.1 a 20. No se puede cambiar después con `set`.
 - `fit`: `fill` llena el cuadro y recorta; `fit` muestra todo con bordes.
 - `focus_x` y `focus_y`: qué parte conservar al recortar, de 0 a 1.
+- `zoom` y `zoom_to`: acercamiento al empezar y al terminar, de 1 a 4. Solo `zoom` lo deja quieto.
 - `volume_db`: de -60 a 20.
+- `transition`: `cut`, `fade`, `slide`, `zoom` o `flash`, desde el clip anterior. `transition_seconds` es 0.4 si no se indica.
+  No cambia la duración: usa lo grabado antes y después del corte.
+
+## Fotos y recuadros
+
+Una foto dura 3 segundos o lo que diga `length`. Sirven JPG, PNG, WebP y SVG. Con `width` el apoyo va en un recuadro; sin él, llena la pantalla.
+
+```json
+{"op": "overlay", "media": "grafica", "at": 12, "length": 4, "width": 0.8, "y": 0.35, "radius": 0.05, "enter": "slide"}
+```
+
+`x` y `y` son el centro, de 0 a 1. `radius` redondea las esquinas. `enter` puede ser `none`, `fade` o `slide`.
+
+## Textos y datos
+
+| `kind` | Campos |
+|---|---|
+| `title` | `text`. Lo que va entre `*asteriscos*` resalta |
+| `note` | `text`, en una etiqueta de color |
+| `name` | `text` y `detail`: nombre y cargo |
+| `number` | `start_value`, `end_value`, `decimals`, `prefix`, `suffix` y `text` como leyenda |
+| `list` | `text` como título e `items`, que entran uno por uno |
+
+Todos aceptan `y` (altura del centro), `size` (1 es normal) y `enter` (`pop`, `fade`, `slide`, `none`).
+
+`captions` acepta `style` (`word` colorea la palabra que suena, `box` la encierra, `plain` no resalta), `y`, `size`, `upper` y
+`most_words`. Necesita el material transcrito.
+
+## Marca
+
+Un archivo `brand.json` en la carpeta del proyecto. Todo es opcional:
+
+```json
+{"primary": "#14213d", "accent": "#ffd400", "text": "#ffffff", "ink": "#101418",
+ "font_strong": "fuentes/Marca-Bold.ttf", "font_soft": "fuentes/Marca-Regular.ttf"}
+```
+
+El logo se importa como una foto y se pone con `overlay`.
+
+## Varios formatos
+
+`frame` y `render` aceptan `--size`. Con `--size 1920x1080` el mismo proyecto sale horizontal, sin cambiarlo.
 
 ## Editar por lo que se dice
 
@@ -55,4 +105,6 @@ claqueta pauses video --min 0.5 --keep 0.2
 
 ## Límites actuales
 
-`set` cambia el primer clip que encuentra en ese momento, empezando por la pista principal. Aún no se pueden importar fotos.
+- Sin `track`, `set` cambia lo primero que encuentra en ese momento, empezando por la imagen principal.
+- Las fotos HEIC del iPhone pueden no abrir, según la versión de FFmpeg. En ese caso hay que convertirlas a JPG.
+- Los textos no aceptan emojis.

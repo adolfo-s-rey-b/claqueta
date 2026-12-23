@@ -25,3 +25,4 @@ __pycache__/
 .claude/settings.local.json
 .env
 /crates/_mutant_*
+/.look/

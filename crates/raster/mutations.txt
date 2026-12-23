@@ -1,0 +1,5 @@
+src/lib.rt	if sum > 255 { 255 } else { sum as u8 }	sum as u8
+src/lib.rt	while i + 4 <= n {	while i < n {
+src/lib.rt	if x + 8 <= wide {	if x + 4 <= wide {
+src/lib.rt	(top * (256 - fy) + low * fy) / 65536	(top * (256 - fy) + low * fy) / 65535
+src/lib.rt	if 0 < cover && cover < 255 {	if cover < 255 {

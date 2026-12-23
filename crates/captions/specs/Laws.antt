@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use List, [], ℕ, ◌+◌, ◌++◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌⊎◌
+from std.Path use ◌∙◌
+from Rattle.claqueta_captions.types use Group
+from Rattle.claqueta_captions.specs use Fits, Tiles
+
+pub tiles_push : (from mid : ℕ) (done : List Group) (g : Group) →
+  Tiles from mid done → g.first ≡ mid → g.first < g.end → Tiles from g.end (done ++ [ g ])
+tiles_push from mid [] g t s o = grind
+tiles_push from mid (q ∷ rest) g t s o = (t.0, t.1, tiles_push q.end mid rest g t.2 s o)
+
+pub fits_push : (limit most : ℕ) (done : List Group) (g : Group) →
+  Fits limit most done → (g.width ≤ limit) ⊎ (g.end ≡ g.first + 1) → g.end ≤ g.first + most →
+  Fits limit most (done ++ [ g ])
+fits_push limit most [] g f w c = (w, c, _)
+fits_push limit most (q ∷ rest) g f w c = (f.0, f.1, fits_push limit most rest g f.2 w c)
+
+pub tiles_to : (from mid to : ℕ) (done : List Group) → Tiles from mid done → mid ≡ to → Tiles from to done
+tiles_to from mid to [] t e = t ∙ e
+tiles_to from mid to (g ∷ rest) t e = (t.0, t.1, tiles_to g.end mid to rest t.2 e)

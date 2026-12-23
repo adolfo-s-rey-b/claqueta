@@ -8,6 +8,7 @@ mod ops;
 pub use disk::{create, load, save, undo};
 pub use ops::{Edit, Report, apply};
 
+use claqueta_draw::{Caption, Graphic};
 use claqueta_timeline::Clip;
 use rattle_json::Serde;
 
@@ -28,6 +29,14 @@ pub struct Project {
     /// De abajo hacia arriba: la primera es la principal y las demas la tapan.
     pub video: Vec<Track>,
     pub audio: Vec<Track>,
+    /// Textos y datos. El `item` de sus clips cuenta en `texts`.
+    #[serde(default)]
+    pub graphics: Vec<Track>,
+    #[serde(default)]
+    pub texts: Vec<Graphic>,
+    pub captions: Option<Caption>,
+    #[serde(default)]
+    pub progress_bar: bool,
 }
 
 /// Un archivo original. Nunca se modifica.
@@ -42,6 +51,32 @@ pub struct Media {
     pub height: u64,
     pub has_video: bool,
     pub has_audio: bool,
+    /// Una foto o un dibujo: dura lo que se le pida.
+    #[serde(default)]
+    pub still: bool,
+    /// Tiene partes transparentes.
+    #[serde(default)]
+    pub alpha: bool,
+}
+
+/// Donde va un apoyo que no llena la pantalla. Todo de 0 a 1.
+#[derive(Serde, Clone)]
+pub struct Place {
+    /// El centro.
+    pub x: f64,
+    pub y: f64,
+    /// Ancho frente al del video.
+    pub width: f64,
+    /// Esquinas redondas, frente al ancho del apoyo.
+    pub radius: f64,
+}
+
+/// Como se pasa del clip anterior a este.
+#[derive(Serde, Clone)]
+pub struct Transition {
+    /// fade, slide, zoom o flash.
+    pub kind: String,
+    pub frames: u64,
 }
 
 /// Como se muestra un clip. Los trozos de un clip dividido comparten el suyo.
@@ -54,6 +89,15 @@ pub struct Item {
     pub focus_x: f64,
     pub focus_y: f64,
     pub volume_db: f64,
+    /// Acercamiento al empezar y al terminar: 1 es normal.
+    pub zoom: f64,
+    pub zoom_to: f64,
+    /// Cuadros del clip al crearlo. El acercamiento avanza sobre esta medida aunque despues se corte.
+    pub span: u64,
+    pub place: Option<Place>,
+    /// Entrada y salida de un apoyo: none, fade o slide.
+    pub enter: String,
+    pub transition: Option<Transition>,
 }
 
 #[derive(Serde, Clone)]
@@ -161,6 +205,14 @@ impl Project {
                     }
                 }
             }
+        }
+        for (i, track) in self.graphics.iter().enumerate() {
+            if !claqueta_timeline::is_valid(&track.to_clips()) || track.clips.iter().any(|c| c.item as usize >= self.texts.len()) {
+                return Err(format!("La pista graphics {i} tiene un elemento danado."));
+            }
+        }
+        for g in self.texts.iter() {
+            claqueta_draw::check(g)?;
         }
         for item in self.items.iter() {
             self.find(&item.media)?;

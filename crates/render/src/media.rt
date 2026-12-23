@@ -1,6 +1,6 @@
 //! Importar: medir un original y sacar una copia de trabajo con cuadros constantes.
 
-use crate::{cache, exists, hash, make};
+use crate::{cache, exists, hash, make, own};
 use claqueta_store::{Media, Project};
 use claqueta_sys::{run, words};
 use rattle_json::{Json, Serde};
@@ -9,6 +9,12 @@ use rattle_json::{Json, Serde};
 struct Probe {
     #[serde(default)]
     streams: Vec<Stream>,
+    format: Option<Format>,
+}
+
+#[derive(Serde)]
+struct Format {
+    format_name: Option<String>,
 }
 
 #[derive(Serde)]
@@ -17,12 +23,16 @@ struct Stream {
     width: Option<u64>,
     height: Option<u64>,
     color_transfer: Option<String>,
+    color_space: Option<String>,
     nb_frames: Option<String>,
+    pix_fmt: Option<String>,
+    codec_name: Option<String>,
+    tags: Option<Json>,
     disposition: Option<Json>,
 }
 
 fn probe(path: &str) -> Result<Probe, String> {
-    let mut args = words("-v error -show_streams -of json");
+    let mut args = words("-v error -show_streams -show_format -of json");
     args.push(path.to_string());
     let out = run("ffprobe", &args).map_err(|e| format!("No puedo leer {path} como video o audio. {e}"))?;
     let text = String::from_utf8_lossy(&out).to_string();
@@ -36,8 +46,18 @@ fn is_cover(s: &Stream) -> bool {
     }
 }
 
-pub fn video_path(dir: &str, key: &str) -> String {
-    format!("{dir}/.claqueta/cache/m-{key}.mp4")
+/// La copia de trabajo de la imagen: PNG para fotos, FFV1 si hay transparencia y H.264 para lo demas.
+pub fn picture_path(dir: &str, m: &Media) -> String {
+    let kind = if m.still { "png" } else if m.alpha { "mkv" } else { "mp4" };
+    format!("{dir}/.claqueta/cache/m-{}.{kind}", m.key)
+}
+
+fn has_alpha(s: &Stream) -> bool {
+    let format = s.pix_fmt.as_deref().unwrap_or("");
+    let tag = s.tags.as_ref().and_then(|t| t.field("alpha_mode").or(t.field("ALPHA_MODE")))
+        .map(|v| v.as_str() == Some("1")).unwrap_or(false);
+    tag || format.starts_with("yuva") || format.starts_with("gbrap") || format == "rgba" || format == "bgra"
+        || format == "argb" || format == "abgr" || format.starts_with("rgba64") || format.starts_with("ya") || format == "pal8"
 }
 
 pub fn audio_path(dir: &str, key: &str) -> String {
@@ -55,7 +75,7 @@ pub fn import(dir: &str, p: &mut Project, path: &str, id: Option<String>) -> Res
     let date = meta.modified().ok()
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_nanos() as u64).unwrap_or(0);
-    let key = hash(&format!("v1 {full} {} {date} {}/{} {}", meta.len(), p.fps_num, p.fps_den, p.sample_rate));
+    let key = hash(&format!("v3 {full} {} {date} {}/{} {}", meta.len(), p.fps_num, p.fps_den, p.sample_rate));
     for m in p.media.iter() {
         if m.key == key {
             return Ok(m.id.clone());
@@ -72,6 +92,14 @@ pub fn import(dir: &str, p: &mut Project, path: &str, id: Option<String>) -> Res
         return Err(format!("Ya hay material llamado \"{id}\"."));
     }
 
+    if full.to_lowercase().ends_with(".svg") {
+        cache(dir)?;
+        let mut m = Media { id: id.clone(), path: full.clone(), key, frames: LONG, width: 0, height: 0,
+            has_video: true, has_audio: false, still: true, alpha: true };
+        (m.width, m.height) = drawing(&full, &picture_path(dir, &m))?;
+        p.media.push(m);
+        return Ok(id);
+    }
     let found = probe(&full)?;
     let mut picture = None;
     let mut sound = false;
@@ -87,16 +115,20 @@ pub fn import(dir: &str, p: &mut Project, path: &str, id: Option<String>) -> Res
     }
     cache(dir)?;
 
-    let (mut frames, mut width, mut height) = (0, 0, 0);
+    let mut m = Media { id: id.clone(), path: full.clone(), key: key.clone(), frames: 0, width: 0, height: 0,
+        has_video: picture.is_some(), has_audio: sound, still: false, alpha: false };
     if let Some(s) = picture {
-        let copy = video_path(dir, &key);
+        let format = found.format.as_ref().and_then(|f| f.format_name.clone()).unwrap_or(String::new());
+        m.still = format == "image2" || format.ends_with("_pipe");
+        m.alpha = has_alpha(s);
+        let copy = picture_path(dir, &m);
         if !exists(&copy) {
-            conform(p, &full, s, &copy)?;
+            conform(p, &full, s, &m, &copy)?;
         }
         for s in probe(&copy)?.streams.iter() {
-            frames = s.nb_frames.as_deref().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
-            width = s.width.unwrap_or(0);
-            height = s.height.unwrap_or(0);
+            m.width = s.width.unwrap_or(0);
+            m.height = s.height.unwrap_or(0);
+            m.frames = if m.still { LONG } else { count(s, &copy)? };
         }
     }
     if sound {
@@ -110,40 +142,90 @@ pub fn import(dir: &str, p: &mut Project, path: &str, id: Option<String>) -> Res
         }
         if picture.is_none() {
             let samples = std::fs::metadata(&copy).map(|m| m.len()).unwrap_or(0) / 4;
-            frames = samples * p.fps_num / (p.sample_rate * p.fps_den);
+            m.frames = samples * p.fps_num / (p.sample_rate * p.fps_den);
         }
     }
-    if frames == 0 {
+    if m.frames == 0 {
         return Err(format!("{full} esta vacio o es demasiado corto."));
     }
-    p.media.push(Media {
-        id: id.clone(),
-        path: full,
-        key,
-        frames,
-        width,
-        height,
-        has_video: picture.is_some(),
-        has_audio: sound,
-    });
+    p.media.push(m);
     Ok(id)
 }
 
-/// Cuadros constantes, rotacion corregida, color estandar y lado menor de hasta 1440.
-fn conform(p: &Project, full: &str, s: &Stream, copy: &str) -> Result<(), String> {
+/// Lo maximo que puede durar una foto en un clip.
+const LONG: u64 = 1000000;
+
+/// Cuantos cuadros tiene una copia de trabajo. FFV1 no lo anota, asi que hay que contarlos.
+fn count(s: &Stream, copy: &str) -> Result<u64, String> {
+    if let Some(n) = s.nb_frames.as_deref().and_then(|n| n.parse::<u64>().ok()) {
+        return Ok(n);
+    }
+    let mut args = words("-v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of csv=p=0");
+    args.push(copy.to_string());
+    let out = run("ffprobe", &args)?;
+    Ok(String::from_utf8_lossy(&out).trim().trim_end_matches(',').parse::<u64>().unwrap_or(0))
+}
+
+/// Cuadros constantes, rotacion corregida, color estandar y lado menor de hasta 1440 (2160 en fotos).
+fn conform(p: &Project, full: &str, s: &Stream, m: &Media, copy: &str) -> Result<(), String> {
     let hdr = matches!(s.color_transfer.as_deref(), Some("smpte2084") | Some("arib-std-b67"));
-    let mut filter = format!("fps={}/{}:start_time=0", p.fps_num, p.fps_den);
-    filter.push_str(",scale=w='trunc(iw*min(1,1440/min(iw,ih))/2)*2':h='trunc(ih*min(1,1440/min(iw,ih))/2)*2':flags=bicubic");
+    let most = if m.still { 2160 } else { 1440 };
+    let mut filter = if m.still { String::new() } else { format!("fps={}/{}:start_time=0,", p.fps_num, p.fps_den) };
+    filter.push_str(&format!("scale=w='trunc(iw*min(1,{most}/min(iw,ih))/2)*2':h='trunc(ih*min(1,{most}/min(iw,ih))/2)*2':flags=bicubic"));
+    if !hdr && !m.still {
+        // Todo pasa a la norma BT.709. Si el original no dice la suya, se deduce como hacen los reproductores: por la altura.
+        let rgb = s.pix_fmt.as_deref().map(|f| f.starts_with("gbr") || f.contains("rgb") || f.contains("bgr") || f == "argb"
+            || f == "abgr" || f == "pal8").unwrap_or(false);
+        let known = !matches!(s.color_space.as_deref(), None | Some("unknown") | Some("reserved"));
+        if !rgb && !known {
+            let short = s.width.unwrap_or(0).min(s.height.unwrap_or(0));
+            filter.push_str(if short >= 720 { ":in_color_matrix=bt709" } else { ":in_color_matrix=smpte170m" });
+        }
+        filter.push_str(":out_color_matrix=bt709:out_range=tv");
+    }
     if hdr {
         filter.push_str(",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv");
     }
-    filter.push_str(",setsar=1,format=yuv420p");
-    let mut args = words("-v error -nostdin -y -i");
+    filter.push_str(if m.still { ",setsar=1,format=rgba" } else if m.alpha { ",setsar=1,format=yuva444p" } else { ",setsar=1,format=yuv420p" });
+    let mut args = words("-v error -nostdin -y");
+    if m.alpha && !m.still {
+        // El decodificador normal de WebM ignora la transparencia.
+        match s.codec_name.as_deref() {
+            Some("vp9") => args.extend(words("-c:v libvpx-vp9")),
+            Some("vp8") => args.extend(words("-c:v libvpx")),
+            _ => {}
+        }
+    }
+    args.push("-i".to_string());
     args.push(full.to_string());
     args.extend(words("-map 0:V:0 -an -sn -dn -vf"));
     args.push(filter);
-    args.extend(words("-c:v libx264 -preset veryfast -crf 14 -g 30 -movflags +faststart"));
+    args.extend(words(if m.still { "-frames:v 1 -update 1" } else if m.alpha { "-c:v ffv1 -g 1" }
+        else { "-c:v libx264 -preset veryfast -crf 14 -g 30 -movflags +faststart" }));
+    if !m.still {
+        args.extend(words("-colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv"));
+    }
     make(copy, args)
+}
+
+/// Dibuja un SVG a 1600 pixeles en su lado mayor.
+fn drawing(full: &str, copy: &str) -> Result<(u64, u64), String> {
+    let bytes = std::fs::read(full).map_err(|e| format!("{full}: {e}"))?;
+    let image = claqueta_draw::vector(&bytes).map_err(|e| format!("{full}: {e}"))?;
+    let (w, h) = (image.width as u64, image.height as u64);
+    if !exists(copy) {
+        let raw = format!("{copy}.{}.rgba", own());
+        std::fs::write(&raw, &image.pixels).map_err(|e| format!("{raw}: {e}"))?;
+        let mut args = words("-v error -nostdin -y -f rawvideo -pix_fmt rgba -s");
+        args.push(format!("{w}x{h}"));
+        args.push("-i".to_string());
+        args.push(raw.clone());
+        args.extend(words("-frames:v 1 -update 1"));
+        let result = make(copy, args);
+        let _ = std::fs::remove_file(&raw);
+        result?;
+    }
+    Ok((w, h))
 }
 
 /// Un nombre corto a partir del archivo: "Toma 1.MP4" da "toma-1".

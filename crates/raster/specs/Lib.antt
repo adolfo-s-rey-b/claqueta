@@ -1,0 +1,6 @@
+pub mod Laws
+
+from RattleGenerated.Prelude use min, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌
+
+abbrev pub over : (d s cover : ℕ) → ℕ
+over d s cover = min 255 (s + (d * (255 - cover) + 127) / 255)

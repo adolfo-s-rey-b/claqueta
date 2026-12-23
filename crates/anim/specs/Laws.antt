@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use cond, leb, ltb, refl, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌, ◌||◌, ◌⊎◌
+from Rattle.claqueta_anim.specs use mix, progress, settle
+
+-- Toda animacion empieza en cero y termina completa.
+pub progress_start : (len : ℕ) → 0 < len → progress 0 len ≡ 0
+progress_start len h = grind
+
+pub progress_end : (t len : ℕ) → len ≤ t → progress t len ≡ 4096
+progress_end t len h = grind
+
+pub settle_start : settle 0 ≡ 0
+settle_start = refl
+
+pub settle_end : settle 4096 ≡ 4096
+settle_end = refl
+
+-- Una cifra que sube empieza y termina exactamente en los valores pedidos.
+pub mix_start : (a b : ℕ) → mix a b 0 ≡ a
+mix_start a b = grind
+
+pub mix_end : (a b : ℕ) → mix a b 4096 ≡ b
+mix_end a b = grind
+
+-- Y en el camino nunca se sale de ellos.
+pub mix_up : (a b p : ℕ) → a ≤ b → p ≤ 4096 → (a ≤ mix a b p) × (mix a b p ≤ b)
+mix_up a b p h q = (grind, grind)
+
+pub mix_down : (a b p : ℕ) → b ≤ a → p ≤ 4096 → (b ≤ mix a b p) × (mix a b p ≤ a)
+mix_down a b p h q = (grind, grind)

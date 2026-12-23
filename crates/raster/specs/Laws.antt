@@ -1,0 +1,26 @@
+from RattleGenerated.Prelude use min, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≡◌, ◌≤◌
+from std.Path use subst
+from native.Nat use mul-le-mul_right
+from Rattle.claqueta_raster.specs use over
+
+-- Lo transparente no cambia el fondo y lo opaco lo tapa por completo.
+pub over_clear : (d : ℕ) → d ≤ 255 → over d 0 0 ≡ d
+over_clear d h = grind
+
+pub over_solid : (d s : ℕ) → s ≤ 255 → over d s 255 ≡ s
+over_solid d s h = grind
+
+split_weight : (most a b g f : ℕ) → a ≤ most → b ≤ most → a * g + b * f ≤ most * (g + f)
+split_weight most a b g f h k = omega (mul-le-mul_right g h, mul-le-mul_right f k)
+
+-- Un punto entre dos valores nunca pasa del mayor posible.
+pub weighed : (most a b f : ℕ) → a ≤ most → b ≤ most → f ≤ 256 → a * (256 - f) + b * f ≤ most * 256
+weighed most a b f h k l =
+  subst (λ n. a * (256 - f) + b * f ≤ most * n) (let e : (256 - f) + f ≡ 256 = omega in e)
+    (split_weight most a b (256 - f) f h k)
+
+pub blended : (a b c d fx fy : ℕ) → a ≤ 255 → b ≤ 255 → c ≤ 255 → d ≤ 255 → fx < 256 → fy < 256 →
+  ((a * (256 - fx) + b * fx) * (256 - fy) + (c * (256 - fx) + d * fx) * fy) / 65536 ≤ 255
+blended a b c d fx fy ha hb hc hd hx hy =
+  omega (weighed 65280 (a * (256 - fx) + b * fx) (c * (256 - fx) + d * fx) fy
+    (weighed 255 a b fx ha hb omega) (weighed 255 c d fx hc hd omega) omega)

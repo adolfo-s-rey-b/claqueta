@@ -5,6 +5,7 @@ rattle_library(
     proved = False,
     visibility = ["//visibility:public"],
     deps = [
+        "//crates/draw:claqueta_draw",
         "//crates/plan:claqueta_plan",
         "//crates/store:claqueta_store",
         "//crates/sys:claqueta_sys",
