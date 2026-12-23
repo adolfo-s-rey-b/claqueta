@@ -2,9 +2,9 @@
 
 //! claqueta: cada orden responde con un solo JSON.
 
-use claqueta_render::{Quality, Spoken, frame, import, render};
+use claqueta_render::{Quality, Spoken, frame, import, render, sheet};
 use claqueta_speech::{Phrase, Repeat, Transcript, Word, compare, fillers, phrases, repeats, silences, spoken, transcribe};
-use claqueta_store::{Edit, Project, apply, create, load, save, undo};
+use claqueta_store::{Edit, Project, Track, apply, create, load, save, undo};
 use rattle_json::{Json, json, to_value};
 
 const HELP: &str = "claqueta: editor de video para agentes
@@ -18,6 +18,9 @@ const HELP: &str = "claqueta: editor de video para agentes
   claqueta script CARPETA GUION.txt                  tomas de cada frase, faltantes y ediciones propuestas
   claqueta pauses CARPETA [--min 0.5] [--keep 0.2]   silencios del video y ediciones para quitarlos
   claqueta frame CARPETA SEGUNDOS IMAGEN.png [--size 1920x1080]
+  claqueta sheet CARPETA HOJA.jpg [--media MATERIAL] [--from 0] [--to 60] [--count 24]
+     varios cuadros con su hora: del video editado, o de un original con --media
+  claqueta check CARPETA [VIDEO.mp4]                 problemas del proyecto y del video producido
   claqueta render CARPETA SALIDA.mp4 [--draft] [--size 1920x1080]
   claqueta undo CARPETA
 
@@ -34,12 +37,15 @@ Ediciones: una lista JSON. Los tiempos van en segundos; posiciones y anchos, de 
      number: start_value, end_value, decimals, prefix, suffix, text   todos: y, size, enter
   {\"op\":\"captions\",\"style\":\"word\"}                    word, box, plain o none; y, size, upper, most_words
   {\"op\":\"progress\",\"show\":true}                       barra de avance
+  {\"op\":\"loudness\",\"target\":-14}                    volumen final en LUFS; 0 lo deja como salga
+  {\"op\":\"roll\",\"at\":8,\"seconds\":0.4}               mueve el corte de la imagen, no el de la voz
   {\"op\":\"remove\",\"from\":5,\"to\":6.2}                  quita y cierra el hueco
   {\"op\":\"split\",\"at\":7}   {\"op\":\"gap\",\"at\":7,\"length\":1}
   {\"op\":\"set\",\"at\":8,\"track\":\"video0\",\"zoom\":1.2}      cambia lo que hay en ese momento
   {\"op\":\"delete\",\"at\":8,\"track\":\"graphics0\"}           lo quita sin mover lo demas
 Los clips aceptan speed, fit, focus_x, focus_y, volume_db, zoom, zoom_to, transition (cut, fade, slide, zoom, flash)
-y transition_seconds.
+y transition_seconds. Sonido: clean (quita ruido), even (nivela), duck (baja al hablar). Color: exposure (-3 a 3),
+contrast, saturation y warmth (-1 a 1, 0 no cambia nada), lut (archivo .cube) y like (se parece a otro material).
 ";
 
 struct Args {
@@ -51,6 +57,10 @@ struct Args {
     language: Option<String>,
     least: Option<String>,
     keep: Option<String>,
+    media: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    count: Option<String>,
     draft: bool,
     words: bool,
 }
@@ -68,7 +78,7 @@ fn length(name: &str, text: &Option<String>, usual: f64) -> Result<f64, String> 
 }
 
 fn args() -> Result<Args, String> {
-    let mut a = Args { plain: Vec::new(), size: None, fps: None, id: None, model: None, language: None, least: None, keep: None,
+    let mut a = Args { plain: Vec::new(), size: None, fps: None, id: None, model: None, language: None, least: None, keep: None, media: None, from: None, to: None, count: None,
         draft: false, words: false };
     let mut all = std::env::args().skip(1);
     while let Some(word) = all.next() {
@@ -81,6 +91,10 @@ fn args() -> Result<Args, String> {
             "--model" => a.model = Some(value(&word, all.next())?),
             "--language" => a.language = Some(value(&word, all.next())?),
             "--min" => a.least = Some(value(&word, all.next())?),
+            "--media" => a.media = Some(value(&word, all.next())?),
+            "--from" => a.from = Some(value(&word, all.next())?),
+            "--to" => a.to = Some(value(&word, all.next())?),
+            "--count" => a.count = Some(value(&word, all.next())?),
             "--keep" => a.keep = Some(value(&word, all.next())?),
             other if other.starts_with("--") => return Err(format!("No existe la opcion {other}.")),
             _ => a.plain.push(word),
@@ -260,6 +274,9 @@ fn run() -> Result<String, String> {
             };
             let edits: Vec<Edit> = rattle_json::from_str(&text).map_err(|e| format!("Las ediciones no se entienden: {e}"))?;
             let mut p = load(dir)?;
+            for file in edits.iter().filter_map(|e| e.lut.as_ref()).filter(|f| !f.is_empty() && f.as_str() != "none") {
+                claqueta_render::table_path(dir, file)?;
+            }
             let report = apply(&mut p, &edits)?;
             save(dir, &mut p)?;
             done(&p, report)
@@ -312,6 +329,44 @@ fn run() -> Result<String, String> {
                 edits.push(Edit::remove(*from, *to));
             }
             done(&p, Silences { silences: cuts.len() as u64, seconds: (total * 100.0 + 0.5).floor() / 100.0, edits })
+        }
+        ["sheet", dir, out] => {
+            let mut p = resized(dir, &a.size)?;
+            if let Some(id) = &a.media {
+                let m = p.find(id)?.clone();
+                if !m.has_video {
+                    return Err(format!("\"{id}\" no tiene imagen."));
+                }
+                // Un proyecto de paso, solo con ese original y en su propio formato.
+                p = Project { width: m.width / 2 * 2, height: m.height / 2 * 2, items: Vec::new(), video: vec![Track { clips: Vec::new() }],
+                    audio: vec![Track { clips: Vec::new() }], graphics: Vec::new(), texts: Vec::new(), captions: None, progress_bar: false, ..p };
+                let long = if m.still { 1.0 } else { p.seconds(m.frames) };
+                apply(&mut p, &[Edit::append(id, 0.0, long)])?;
+            }
+            let end = p.seconds(p.total());
+            let moment = |text: &Option<String>, usual: f64| -> Result<f64, String> {
+                match text {
+                    Some(t) => t.parse::<f64>().map_err(|_| "--from y --to van en segundos.".to_string()),
+                    None => Ok(usual),
+                }
+            };
+            let (from, to) = (moment(&a.from, 0.0)?.max(0.0), moment(&a.to, end)?.min(end));
+            let count: u64 = a.count.as_deref().unwrap_or("24").parse().map_err(|_| "--count es un numero.".to_string())?;
+            if !(from < to) || count == 0 || count > 60 {
+                return Err(format!("--from debe ser menor que --to, el video dura {end:.1} s, y --count va de 1 a 60."));
+            }
+            let frames = (to - from) * p.fps_num as f64 / p.fps_den as f64;
+            let count = count.min(frames.ceil().max(1.0) as u64);
+            // El centro de cada parte, para no caer justo en los cortes.
+            let first = from * p.fps_num as f64 / p.fps_den as f64;
+            let times: Vec<u64> = (0..count).map(|i| ((first + frames * (i as f64 + 0.5) / count as f64) as u64).min(p.total() - 1)).collect();
+            sheet(dir, &p, &said(dir, &p)?, &times, out)?;
+            done(&p, out.to_string())
+        }
+        ["check", dir] | ["check", dir, _] => {
+            let p = resized(dir, &a.size)?;
+            let issues = claqueta_review::check(dir, &p, &said(dir, &p)?, words.get(2).copied())?;
+            done(&p, issues)
         }
         ["frame", dir, at, out] => {
             let p = resized(dir, &a.size)?;

@@ -14,4 +14,8 @@
 - Acercamientos, transiciones, `brand.json` y salida en varios formatos con `--size`.
 - `anim`, `captions` y `raster`: animación, reparto de palabras y mezcla de píxeles, demostrados.
 - Todo material se convierte a color BT.709 según su norma de origen.
+- Volumen final a -14 LUFS, voces parejas, música que baja al hablar, limpieza de ruido y cortes de imagen aparte de la voz.
+- Corrección de color, tablas `.cube` e igualación entre tomas.
+- Comandos `check`, que busca problemas, y `sheet`, una hoja de cuadros con su hora.
+- `level`: la bajada de la música, demostrada.
 - Prueba de viabilidad: Rattle dibuja cuadros y FFmpeg los convierte en video.

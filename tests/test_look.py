@@ -152,7 +152,14 @@ class Look(unittest.TestCase):
         r = run("render", self.p, self.dir / "f.mp4", "--draft")["result"]
         self.assertEqual(r["seconds"], 7.5)
 
+    def number_needs_value(self):
+        self.start(self.flat("b.mp4", "gray", 1)); edit(self.p, dict(op="append", media="b"))
+        edit(self.p, dict(op="graphic", kind="number", text="47%", at=0, length=1), ok=False)
+        edit(self.p, dict(op="graphic", kind="title", text="Hola", detail="nada", at=0, length=1), ok=False)
+        self.p = self.dir / "q"
+
     def test_bad_requests(self):
+        self.number_needs_value()
         self.start(self.flat("a.mp4", "gray")); edit(self.p, dict(op="append", media="a"))
         for bad in [dict(op="graphic", kind="title", at=0, length=1), dict(op="graphic", kind="nube", at=0, length=1),
                     dict(op="graphic", kind="title", text="x", at=9, length=1), dict(op="set", at=0, zoom=0.5),

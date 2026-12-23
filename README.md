@@ -7,7 +7,7 @@ para cortar, ordenar, titular, subtitular y exportar. Si algo no te gusta, se lo
 empezar de cero.
 
 > **En construcción.** Ya corta, une y exporta videos, transcribe la voz, elige las tomas según el guion y
-> pone subtítulos, títulos, cifras y fotos. Falta nivelar el sonido, corregir el color y conectarla a los agentes.
+> pone subtítulos, títulos, cifras y fotos. También nivela el sonido, corrige el color y revisa el resultado. Falta conectarla a los agentes.
 
 ![Muestra de títulos, cifras, listas, fotos y subtítulos](docs/imagenes/muestra.jpg)
 
@@ -21,7 +21,7 @@ Cada elemento de la imagen es una línea de JSON sobre un fondo de prueba. Ver [
 | 1. Primer video | Importar, cortar, unir y exportar | Lista |
 | 2. Edición por texto | Transcripción, silencios, repeticiones, guion | Lista; falta probarla con voz real |
 | 3. Imagen | Subtítulos animados, títulos, fotos, formatos | Lista |
-| 4. Sonido, color y calidad | Mezcla, volumen, corrección, revisión automática | Pendiente |
+| 4. Sonido, color y calidad | Mezcla, volumen, corrección, revisión automática | Lista |
 | 5. Agentes | Servidor MCP, guía de oficio, instalador | Pendiente |
 
 ## Ideas principales

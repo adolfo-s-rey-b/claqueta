@@ -31,6 +31,7 @@ pub fn create(dir: &str, fps_num: u64, fps_den: u64, width: u64, height: u64) ->
         texts: Vec::new(),
         captions: None,
         progress_bar: false,
+        loudness: Some(-14.0),
     };
     project.check()?;
     write(dir, &project)?;

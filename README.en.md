@@ -6,7 +6,7 @@ Put your footage, photos, script and ideas in a folder. An agent such as Claude 
 title, caption and export. If you don't like something, say so in plain words and it fixes that without starting over.
 
 > **Work in progress.** It cuts, joins and exports video, transcribes speech, picks takes by comparing them with the script, and
-> adds captions, titles, figures and photos. Audio leveling, color and the agent interface are not there yet. See the [status table](README.md#estado).
+> adds captions, titles, figures and photos. It also levels audio, corrects color and checks the result. The agent interface is not there yet. See the [status table](README.md#estado).
 
 ![Sample titles, figures, lists, photos and captions](docs/imagenes/muestra.jpg)
 

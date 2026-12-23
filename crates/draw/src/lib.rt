@@ -6,6 +6,6 @@ mod kinds;
 mod scene;
 mod text;
 
-pub use kinds::{Bubble, Caption, Graphic, bubbles, check, caption_marks, graphic_marks, progress_marks};
+pub use kinds::{Bubble, Caption, Graphic, bubbles, check, caption_marks, clock_marks, graphic_marks, progress_marks};
 pub use scene::{Box2, Mark, Painter};
 pub use text::{Brand, Face, Sprite, Theme, picture, round_mask, vector};

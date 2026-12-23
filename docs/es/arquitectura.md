@@ -21,8 +21,10 @@ Lo que abre programas o archivos queda en un módulo pequeño, porque no se pued
 | `crates/captions` | Repartir palabras en grupos que caben | Listo |
 | `crates/raster` | Mezclar y escalar filas de píxeles | Listo |
 | `crates/draw` | Textos, datos y subtítulos sobre el video | Listo |
+| `crates/level` | Cuándo baja y sube la música | Listo |
+| `crates/review` | Buscar problemas en el proyecto y en el video | Listo |
 | `crates/cli` | Comandos que responden en JSON | Listo |
-| `mcp` | Ver el [alcance](../decisions/0001-alcance.md) | Pendientes |
+| `mcp` | Ver el [alcance](../decisions/0001-alcance.md) | Pendiente |
 
 ## De los originales al video
 
@@ -31,7 +33,7 @@ Lo que abre programas o archivos queda en un módulo pequeño, porque no se pued
 2. **Editar.** Cada lote de operaciones se aplica entero o no se aplica, y guarda una revisión en `.claqueta/historial`.
 3. **Tramos.** El video se corta en cada borde de clip. Cada tramo se produce aparte y se guarda según su contenido; mover un
    clip no obliga a rehacerlo.
-4. **Sonido.** Rattle mezcla muestra por muestra, con rampas de 5 ms en los cortes para que no suenen clics.
+4. **Sonido.** Rattle mezcla muestra por muestra, con rampas de 5 ms en los cortes para que no suenen clics. Ver abajo.
 5. **Unir.** Los tramos se juntan sin volver a comprimir y se agrega el sonido.
 
 La caché reconoce un original por su ruta, tamaño y fecha, no por su contenido completo.
@@ -45,6 +47,15 @@ Los subtítulos no se guardan en el proyecto. Se calculan al producir el video, 
 cualquier corte los mueve con la voz.
 
 Todas las medidas son relativas al tamaño del video. Por eso el mismo proyecto sale vertical, horizontal o cuadrado.
+
+## El sonido
+
+La mezcla se hace en dos pasadas. En la primera se suman las voces y se mide su volumen cada 10 ms. En la segunda entra la música, que
+empieza a bajar 100 ms antes de cada frase y sube despacio al terminar. Luego se mide el volumen de todo el video, se lleva al objetivo y un
+limitador recorta los picos. El limitador atrasa el sonido unas muestras; ese atraso se descuenta para no mover la voz.
+
+Para quitar ruido, primero se mide qué tan fuerte es en esa grabación. En una prueba con voz sintética, el ruido parejo bajó 14 dB y la voz
+1 dB. Falta medirlo con grabaciones reales.
 
 ## De la voz al texto
 

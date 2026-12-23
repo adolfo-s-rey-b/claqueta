@@ -37,6 +37,8 @@ pub struct Project {
     pub captions: Option<Caption>,
     #[serde(default)]
     pub progress_bar: bool,
+    /// Volumen final, en LUFS. Sin valor, la mezcla queda como salga.
+    pub loudness: Option<f64>,
 }
 
 /// Un archivo original. Nunca se modifica.
@@ -98,6 +100,35 @@ pub struct Item {
     /// Entrada y salida de un apoyo: none, fade o slide.
     pub enter: String,
     pub transition: Option<Transition>,
+    /// Quitar ruido de fondo y retumbes.
+    pub clean: bool,
+    /// Llevar este sonido al volumen comun de las voces. La musica y las voces, si; los efectos, no.
+    pub even: bool,
+    /// Bajar mientras alguien habla.
+    pub duck: bool,
+    pub color: Color,
+}
+
+/// Correccion de color. Cero no cambia nada.
+#[derive(Serde, Clone, PartialEq)]
+pub struct Color {
+    /// En pasos de diafragma, de -3 a 3.
+    pub exposure: f64,
+    /// De -1 a 1.
+    pub contrast: f64,
+    pub saturation: f64,
+    /// De -1, frio, a 1, calido.
+    pub warmth: f64,
+    /// Un archivo .cube.
+    pub lut: Option<String>,
+    /// Material al que se debe parecer.
+    pub like: Option<String>,
+}
+
+impl Color {
+    pub fn none() -> Color {
+        Color { exposure: 0.0, contrast: 0.0, saturation: 0.0, warmth: 0.0, lut: None, like: None }
+    }
 }
 
 #[derive(Serde, Clone)]
@@ -216,6 +247,9 @@ impl Project {
         }
         for item in self.items.iter() {
             self.find(&item.media)?;
+            if let Some(id) = &item.color.like {
+                self.find(id)?;
+            }
         }
         Ok(())
     }

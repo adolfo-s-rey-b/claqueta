@@ -1,6 +1,6 @@
 //! Las operaciones que pide el agente. Un lote se aplica entero o no se aplica.
 
-use crate::{Item, Place, Project, Track, Transition};
+use crate::{Color, Item, Place, Project, Track, Transition};
 use claqueta_draw::{Caption, Graphic};
 use claqueta_timeline::{Clip, MAX_FRAMES};
 use rattle_json::Serde;
@@ -47,6 +47,17 @@ pub struct Edit {
     pub upper: Option<bool>,
     pub most_words: Option<u64>,
     pub show: Option<bool>,
+    pub clean: Option<bool>,
+    pub duck: Option<bool>,
+    pub even: Option<bool>,
+    pub exposure: Option<f64>,
+    pub contrast: Option<f64>,
+    pub saturation: Option<f64>,
+    pub warmth: Option<f64>,
+    pub lut: Option<String>,
+    pub like: Option<String>,
+    pub target: Option<f64>,
+    pub seconds: Option<f64>,
 }
 
 impl Edit {
@@ -152,7 +163,8 @@ fn clip(p: &mut Project, e: &Edit, start: u64, notes: &mut Vec<String>) -> Resul
         return Err("El clip queda demasiado corto o demasiado largo.".to_string());
     }
     let mut item = Item { media: id, fit: "fill".to_string(), focus_x: 0.5, focus_y: 0.5, volume_db: 0.0, zoom: 1.0, zoom_to: 1.0,
-        span: len, place: None, enter: "none".to_string(), transition: None };
+        span: len, place: None, enter: "none".to_string(), transition: None,
+        clean: false, even: false, duck: false, color: Color::none() };
     look(&mut item, e, p.fps_num as f64 / p.fps_den as f64)?;
     p.items.push(item);
     let c = Clip { item: (p.items.len() - 1) as u32, start, len, origin: from, skip: 0, num, den };
@@ -193,6 +205,20 @@ fn look(item: &mut Item, e: &Edit, fps: f64) -> Result<(), String> {
     } else if e.x.is_some() || e.y.is_some() || e.radius.is_some() {
         return Err("\"x\", \"y\" y \"radius\" necesitan \"width\", el ancho del apoyo.".to_string());
     }
+    item.clean = e.clean.unwrap_or(item.clean);
+    item.even = e.even.unwrap_or(item.even);
+    item.duck = e.duck.unwrap_or(item.duck);
+    item.color.exposure = within("exposure", e.exposure, item.color.exposure, -3.0, 3.0)?;
+    item.color.contrast = within("contrast", e.contrast, item.color.contrast, -1.0, 1.0)?;
+    item.color.saturation = within("saturation", e.saturation, item.color.saturation, -1.0, 1.0)?;
+    item.color.warmth = within("warmth", e.warmth, item.color.warmth, -1.0, 1.0)?;
+    let optional = |new: &Option<String>, old: &Option<String>| match new {
+        Some(v) if v == "none" => None,
+        Some(v) => Some(v.clone()),
+        None => old.clone(),
+    };
+    item.color.lut = optional(&e.lut, &item.color.lut);
+    item.color.like = optional(&e.like, &item.color.like);
     if let Some(v) = &e.enter {
         item.enter = choice("enter", v, &["none", "fade", "slide"])?;
     }
@@ -313,6 +339,8 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
                 put(&mut p.video[0], c);
             }
             if has_audio {
+                // Todas las voces quedan al mismo volumen, aunque se hayan grabado distinto.
+                p.items[c.item as usize].even = e.even.unwrap_or(true);
                 put(&mut p.audio[0], c);
             }
             Ok(())
@@ -333,6 +361,14 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             let (c, _, has_audio) = clip(p, e, at, notes)?;
             if !has_audio {
                 return Err("Ese material no tiene sonido.".to_string());
+            }
+            // Lo largo es musica: se nivela, suena detras y baja al hablar. Lo corto es un efecto y suena como viene.
+            let music = p.seconds(p.find(&p.items[c.item as usize].media)?.frames) > 15.0;
+            let item = &mut p.items[c.item as usize];
+            item.even = e.even.unwrap_or(music);
+            item.duck = e.duck.unwrap_or(music);
+            if music && e.volume_db.is_none() {
+                item.volume_db = -10.0;
             }
             stack(&mut p.audio, 1, c);
             Ok(())
@@ -355,6 +391,9 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
         }
         "gap" => {
             let (at, size) = (frame(p, "at", e.at)?, frame(p, "length", e.length)?);
+            if at >= p.total() {
+                return Err(format!("El video termina en {:.2} s: ahi no hay nada que correr. Agrega primero lo que sigue.", p.seconds(p.total())));
+            }
             room(p, at, size)
         }
         // Cambia el clip o el elemento que esta en `at`.
@@ -403,6 +442,18 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             Ok(())
         }
         "graphic" => {
+            let kind = e.kind.as_deref().unwrap_or("");
+            // Un campo que no se usa casi siempre es un error de quien pide.
+            for (name, given, owner) in [("detail", e.detail.is_some(), "name"), ("items", e.items.is_some(), "list"),
+                ("end_value", e.end_value.is_some(), "number"), ("start_value", e.start_value.is_some(), "number"),
+                ("prefix", e.prefix.is_some(), "number"), ("suffix", e.suffix.is_some(), "number"), ("decimals", e.decimals.is_some(), "number")] {
+                if given && kind != owner {
+                    return Err(format!("\"{name}\" solo sirve con kind \"{owner}\"."));
+                }
+            }
+            if kind == "number" && e.end_value.is_none() {
+                return Err("A la cifra le falta end_value, el numero al que llega. \"text\" es la leyenda.".to_string());
+            }
             let (at, len) = (frame(p, "at", e.at)?, frame(p, "length", e.length)?);
             if len < 2 || at + len > MAX_FRAMES {
                 return Err("\"length\" es demasiado corto o demasiado largo.".to_string());
@@ -436,10 +487,48 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             });
             Ok(())
         }
+        "loudness" => {
+            p.loudness = match e.target {
+                Some(t) if t == 0.0 => None,
+                t => Some(within("target", t, -14.0, -30.0, -8.0)?),
+            };
+            Ok(())
+        }
+        // Mueve el cambio de imagen sin tocar el sonido: la voz entra antes o despues que la cara.
+        "roll" => {
+            let at = frame(p, "at", e.at)?;
+            let shift = within("seconds", e.seconds, 0.3, -5.0, 5.0)?;
+            let size = frame(p, "seconds", Some(shift.abs()))?;
+            let near = p.fps_num / p.fps_den / 5;
+            let mut clips = p.video[0].to_clips();
+            let Some(i) = (1..clips.len()).find(|i| clips[*i].start.abs_diff(at) <= near && clips[i - 1].start + clips[i - 1].len == clips[*i].start) else {
+                return Err("No hay un corte de la imagen principal en ese momento.".to_string());
+            };
+            let (a, b) = (clips[i - 1], clips[i]);
+            if shift >= 0.0 {
+                let left = p.find(&p.items[a.item as usize].media)?.frames;
+                let last = a.origin + (a.skip + a.len + size) * a.num as u64 / a.den as u64;
+                if size >= b.len || last > left {
+                    return Err("No hay suficiente material grabado despues del corte.".to_string());
+                }
+                clips[i - 1].len += size;
+                clips[i] = Clip { start: b.start + size, len: b.len - size, skip: b.skip + size, ..b };
+            } else {
+                let spare = if b.num == b.den { b.origin } else { 0 };
+                if size >= a.len || size > b.skip + spare {
+                    return Err("No hay suficiente material grabado antes del corte.".to_string());
+                }
+                clips[i - 1].len -= size;
+                let from_skip = size.min(b.skip);
+                clips[i] = Clip { start: b.start - size, len: b.len + size, skip: b.skip - from_skip, origin: b.origin - (size - from_skip), ..b };
+            }
+            p.video[0] = Track::from_clips(&clips);
+            Ok(())
+        }
         "progress" => {
             p.progress_bar = e.show.unwrap_or(true);
             Ok(())
         }
-        _ => Err("No existe. Usa append, insert, overlay, sound, graphic, captions, progress, split, remove, gap, set o delete.".to_string()),
+        _ => Err("No existe. Usa append, insert, overlay, sound, graphic, captions, progress, loudness, roll, split, remove, gap, set o delete.".to_string()),
     }
 }

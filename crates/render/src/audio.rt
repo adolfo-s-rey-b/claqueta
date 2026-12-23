@@ -1,7 +1,8 @@
 //! La mezcla se hace aqui, muestra por muestra, para que imagen y sonido no se separen.
 
 use crate::media::audio_path;
-use crate::{exists, hash, make};
+use crate::{exists, hash, make, own};
+use claqueta_level::{FULL, duck};
 use claqueta_store::Project;
 use claqueta_sys::words;
 use claqueta_time::sample_at;
@@ -9,6 +10,7 @@ use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 
 /// Un sonido que suena de `start` a `end`, en muestras de la mezcla.
+#[derive(Clone)]
 struct Voice {
     path: String,
     start: u64,
@@ -18,23 +20,43 @@ struct Voice {
     gain: f64,
     fade_in: bool,
     fade_out: bool,
+    duck: bool,
 }
 
 /// Rampa de 5 ms en cada corte, para que no suene un clic.
 const FADE: u64 = 240;
+/// Volumen comun de voces y musica antes de mezclar, en LUFS.
+const COMMON: f64 = -18.0;
+/// La musica baja hasta un cuarto (-12 dB) al hablar. Baja en 80 ms y vuelve en 600.
+const LOW: u64 = FULL / 4;
+const DOWN: u64 = (FULL - LOW) / 8;
+const UP: u64 = (FULL - LOW) / 60;
 
 pub fn mix(dir: &str, p: &Project, out: &str) -> Result<(), String> {
-    let voices = voices(dir, p)?;
+    let all = voices(dir, p)?;
     let total = sample_at(p.total(), p.sample_rate, p.fps_num, p.fps_den);
-    let file = File::create(out).map_err(|e| format!("No puedo escribir {out}: {e}"))?;
-    let mut writer = BufWriter::new(file);
-    let window = p.sample_rate;
-    let mut files: Vec<Option<File>> = voices.iter().map(|_| None).collect();
+    let level = if all.iter().any(|v| v.duck) { ducking(&all, total, p.sample_rate)? } else { Vec::new() };
+    let raw = format!("{out}.crudo");
+    sum(&all, total, p.sample_rate, &level, Some(&raw))?;
+    let result = finish(p, &raw, out);
+    let _ = std::fs::remove_file(&raw);
+    result
+}
+
+/// Suma todos los sonidos, segundo a segundo. Escribe en `out` o, sin el, devuelve el volumen de cada 10 ms.
+fn sum(all: &[Voice], total: u64, rate: u64, level: &[u64], out: Option<&str>) -> Result<Vec<f64>, String> {
+    let mut writer = match out {
+        Some(path) => Some(BufWriter::new(File::create(path).map_err(|e| format!("No puedo escribir {path}: {e}"))?)),
+        None => None,
+    };
+    let cell = rate / 100;
+    let mut loud = Vec::new();
+    let mut files: Vec<Option<File>> = all.iter().map(|_| None).collect();
     let mut at = 0;
     while at < total {
-        let end = if at + window < total { at + window } else { total };
-        let mut sum = vec![0.0f64; ((end - at) * 2) as usize];
-        for (i, v) in voices.iter().enumerate() {
+        let end = if at + rate < total { at + rate } else { total };
+        let mut mixed = vec![0.0f64; ((end - at) * 2) as usize];
+        for (i, v) in all.iter().enumerate() {
             if v.end <= at {
                 files[i] = None;
                 continue;
@@ -46,22 +68,161 @@ pub fn mix(dir: &str, p: &Project, out: &str) -> Result<(), String> {
                 files[i] = Some(File::open(&v.path).map_err(|e| format!("{}: {e}", v.path))?);
             }
             if let Some(f) = files[i].as_mut() {
-                add(v, f, at, end, &mut sum).map_err(|e| format!("{}: {e}", v.path))?;
+                add(v, f, at, end, &mut mixed, if v.duck { level } else { &[] }, cell).map_err(|e| format!("{}: {e}", v.path))?;
             }
         }
-        let mut bytes = Vec::with_capacity(sum.len() * 2);
-        for x in sum.iter() {
-            let y = if *x > 32767.0 { 32767.0 } else if *x < -32768.0 { -32768.0 } else { *x };
-            let n = (if y < 0.0 { y - 0.5 } else { y + 0.5 }) as i16;
-            bytes.extend_from_slice(&n.to_le_bytes());
+        if let Some(w) = writer.as_mut() {
+            // Con decimales: si la suma se pasa, el ajuste final la baja sin recortarla.
+            let mut bytes = Vec::with_capacity(mixed.len() * 4);
+            for x in mixed.iter() {
+                bytes.extend_from_slice(&((*x / 32768.0) as f32).to_le_bytes());
+            }
+            w.write_all(&bytes).map_err(|e| format!("No puedo escribir la mezcla: {e}"))?;
+        } else {
+            for part in mixed.chunks((cell * 2) as usize) {
+                let power = part.iter().map(|x| x * x).sum::<f64>() / part.len() as f64 / (32768.0 * 32768.0);
+                loud.push(if power < 1e-10 { -100.0 } else { 10.0 * power.log10() });
+            }
         }
-        writer.write_all(&bytes).map_err(|e| format!("{out}: {e}"))?;
         at = end;
     }
-    writer.flush().map_err(|e| format!("{out}: {e}"))
+    if let Some(w) = writer.as_mut() {
+        w.flush().map_err(|e| format!("No puedo escribir la mezcla: {e}"))?;
+    }
+    Ok(loud)
 }
 
-fn add(v: &Voice, f: &mut File, at: u64, end: u64, sum: &mut [f64]) -> std::io::Result<()> {
+/// El volumen de la musica cada 10 ms, segun lo que se dice en la pista principal.
+fn ducking(all: &[Voice], total: u64, rate: u64) -> Result<Vec<u64>, String> {
+    let speech: Vec<Voice> = all.iter().filter(|v| !v.duck).cloned().collect();
+    let loud = sum(&speech, total, rate, &[], None)?;
+    // Con las voces ya niveladas, 22 dB por debajo de su volumen no es voz.
+    let hit: Vec<bool> = loud.iter().map(|l| *l > COMMON - 22.0).collect();
+    let n = hit.len();
+    // Empieza a bajar 100 ms antes de la voz y no sube en pausas de menos de medio segundo.
+    let mut talking = vec![false; n];
+    let mut until = 0;
+    for i in 0..n {
+        if hit[(i + 10).min(n - 1)] {
+            until = i + 60;
+        }
+        talking[i] = i < until;
+    }
+    Ok(duck(&talking, LOW, DOWN, UP))
+}
+
+/// Volumen y pico de un sonido, en LUFS y dB.
+pub fn measure(input: Vec<String>) -> Result<(f64, f64), String> {
+    let mut args = words("-v info -nostats -hide_banner -nostdin");
+    args.extend(input);
+    args.extend(words("-vn -af ebur128=peak=true:framelog=quiet -f null -"));
+    let log = claqueta_sys::report("ffmpeg", &args)?;
+    let read = |name: &str| -> Option<f64> {
+        let line = log.lines().rev().find(|l| l.trim().starts_with(name))?;
+        line.trim()[name.len()..].trim().split(' ').next()?.parse().ok()
+    };
+    Ok((read("I:").unwrap_or(-70.0), read("Peak:").unwrap_or(-100.0)))
+}
+
+fn raw_input(path: &str, format: &str, rate: u64) -> Vec<String> {
+    let mut args = words("-f");
+    args.push(format.to_string());
+    args.extend(words("-ac 2 -ar"));
+    args.push(format!("{rate}"));
+    args.push("-i".to_string());
+    args.push(path.to_string());
+    args
+}
+
+/// Lleva la mezcla al volumen pedido, sin que ningun pico pase de -1.5 dB.
+fn finish(p: &Project, raw: &str, out: &str) -> Result<(), String> {
+    let (loud, peak) = measure(raw_input(raw, "f32le", p.sample_rate))?;
+    let gain = match p.loudness {
+        // El silencio no se amplifica.
+        Some(target) if loud > -60.0 => (target - loud).min(30.0),
+        _ => 0.0,
+    };
+    let mut filter = format!("volume={gain:.3}dB");
+    if peak + gain > -1.5 {
+        // Se mide a cuatro veces la tasa, porque un pico puede caer entre dos muestras.
+        filter.push_str(&format!(",aresample={},alimiter=limit=-1.7dB:attack=2:release=60:level=0:latency=1,aresample={}",
+            p.sample_rate * 4, p.sample_rate));
+    }
+    let mut args = words("-v error -nostdin -y");
+    args.extend(raw_input(raw, "f32le", p.sample_rate));
+    args.push("-af".to_string());
+    args.push(filter);
+    args.extend(words("-ac 2 -f s16le -ar"));
+    args.push(format!("{}", p.sample_rate));
+    args.push(out.to_string());
+    claqueta_sys::run("ffmpeg", &args).map(|_| ())
+}
+
+/// Cuanto hay que subir o bajar un original para que quede al volumen comun. Se mide una vez.
+fn evening(dir: &str, path: &str, rate: u64) -> Result<f64, String> {
+    let note = format!("{dir}/.claqueta/cache/v-{}.txt", hash(&format!("volumen v1 {path}")));
+    if let Ok(text) = std::fs::read_to_string(&note) {
+        if let Ok(v) = text.trim().parse::<f64>() {
+            return Ok(v);
+        }
+    }
+    let (loud, _) = measure(raw_input(path, "s16le", rate))?;
+    let gain = if loud < -60.0 { 0.0 } else { (COMMON - loud).max(-24.0).min(24.0) };
+    std::fs::write(&note, format!("{gain:.2}")).map_err(|e| format!("{note}: {e}"))?;
+    Ok(gain)
+}
+
+/// El sonido sin retumbes ni ruido constante. Dura exactamente lo mismo.
+fn cleaned(dir: &str, path: &str, rate: u64) -> Result<String, String> {
+    let copy = format!("{dir}/.claqueta/cache/l-{}.pcm", hash(&format!("limpio v2 {path}")));
+    if !exists(&copy) {
+        let step = |from: &str, filter: String, to: &str| -> Result<(), String> {
+            let mut args = words("-v error -nostdin -y");
+            args.extend(raw_input(from, "s16le", rate));
+            args.push("-af".to_string());
+            args.push(filter);
+            args.extend(words("-ac 2 -f s16le -ar"));
+            args.push(format!("{rate}"));
+            make(to, args)
+        };
+        let half = format!("{dir}/.claqueta/cache/l-{}.pcm", own());
+        step(path, "highpass=f=75".to_string(), &half)?;
+        // El filtro necesita saber que tan fuerte es el ruido de esta grabacion. Con 7 dB de holgura
+        // baja unos 14 dB el ruido parejo y 1 dB la voz; con un valor fijo casi no hacia nada.
+        let result = hush(&half, rate).map_err(|e| format!("{half}: {e}"))
+            .and_then(|floor| step(&half, format!("afftdn=nr=14:nf={:.1}", (floor + 7.0).max(-80.0).min(-20.0)), &copy));
+        let _ = std::fs::remove_file(&half);
+        result?;
+    }
+    Ok(copy)
+}
+
+/// El volumen en dB del 10 % mas callado de un sonido, en ventanas de 10 ms.
+fn hush(path: &str, rate: u64) -> std::io::Result<f64> {
+    let mut f = File::open(path)?;
+    let mut all: Vec<f64> = Vec::new();
+    let size = rate / 100 * 4;
+    loop {
+        let mut bytes = Vec::with_capacity(size as usize);
+        Read::by_ref(&mut f).take(size).read_to_end(&mut bytes)?;
+        if bytes.len() < size as usize {
+            break;
+        }
+        let power = bytes.chunks(2).map(|b| {
+            let x = i16::from_le_bytes([b[0], b[1]]) as f64 / 32768.0;
+            x * x
+        }).sum::<f64>() / (bytes.len() / 2) as f64;
+        // El silencio absoluto no es ruido de la grabacion.
+        if power > 1e-9 {
+            all.push(10.0 * power.log10());
+        }
+    }
+    all.sort_by(|a, b| a.total_cmp(b));
+    Ok(all.get(all.len() / 10).copied().unwrap_or(-80.0))
+}
+
+/// `level` es el volumen de cada ventana de `cell` muestras. Entre dos ventanas cambia de a poco.
+fn add(v: &Voice, f: &mut File, at: u64, end: u64, sum: &mut [f64], level: &[u64], cell: u64) -> std::io::Result<()> {
     let first = if v.start > at { v.start } else { at };
     let last = if v.end < end { v.end } else { end };
     f.seek(SeekFrom::Start((v.source + (first - v.start)) * 4))?;
@@ -76,6 +237,12 @@ fn add(v: &Voice, f: &mut File, at: u64, end: u64, sum: &mut [f64]) -> std::io::
         }
         if v.fade_out && v.end - 1 - t < FADE {
             gain *= (v.end - 1 - t) as f64 / FADE as f64;
+        }
+        if !level.is_empty() {
+            let i = (t / cell) as usize;
+            let here = level[i.min(level.len() - 1)] as f64;
+            let next = level[(i + 1).min(level.len() - 1)] as f64;
+            gain *= (here + (next - here) * (t % cell) as f64 / cell as f64) / FULL as f64;
         }
         let place = ((t - at) * 2) as usize;
         let left = i16::from_le_bytes([bytes[i * 4], bytes[i * 4 + 1]]);
@@ -96,6 +263,10 @@ fn voices(dir: &str, p: &Project) -> Result<Vec<Voice>, String> {
             let item = &p.items[c.item as usize];
             let media = p.find(&item.media)?;
             let mut path = audio_path(dir, &media.key);
+            if item.clean {
+                path = cleaned(dir, &path, p.sample_rate)?;
+            }
+            let evening = if item.even { evening(dir, &path, p.sample_rate)? } else { 0.0 };
             let source = if c.num == c.den {
                 sample(c.origin + c.skip)
             } else {
@@ -113,9 +284,10 @@ fn voices(dir: &str, p: &Project) -> Result<Vec<Voice>, String> {
                 start: sample(c.start),
                 end: sample(c.start + c.len),
                 source,
-                gain: 10.0f64.powf(item.volume_db / 20.0),
+                gain: 10.0f64.powf((item.volume_db + evening) / 20.0),
                 fade_in: !follows,
                 fade_out: true,
+                duck: item.duck,
             });
             flow = Some((c.start + c.len, c.item, c.origin, c.skip + c.len));
         }

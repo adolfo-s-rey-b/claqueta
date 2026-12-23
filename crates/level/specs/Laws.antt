@@ -1,0 +1,16 @@
+from RattleGenerated.Prelude use List, [], refl, ℕ, ◌+◌, ◌++◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.claqueta_level.specs use Between, Smooth, final
+
+pub between_push : (low high x : ℕ) (xs : List ℕ) → Between low high xs → low ≤ x → x ≤ high →
+  Between low high (xs ++ [ x ])
+between_push low high x [] b l h = (l, h, _)
+between_push low high x (y ∷ rest) b l h = (b.0, b.1, between_push low high x rest b.2 l h)
+
+pub smooth_push : (down up first x : ℕ) (xs : List ℕ) → Smooth down up first xs →
+  final first xs ≤ x + down → x ≤ final first xs + up → Smooth down up first (xs ++ [ x ])
+smooth_push down up first x [] s l h = (l, h, _)
+smooth_push down up first x (y ∷ rest) s l h = (s.0, s.1, smooth_push down up y x rest s.2 l h)
+
+pub final_push : (first x : ℕ) (xs : List ℕ) → final first (xs ++ [ x ]) ≡ x
+final_push first x [] = refl
+final_push first x (y ∷ rest) = final_push y x rest

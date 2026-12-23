@@ -20,6 +20,25 @@ pub fn find(program: &str) -> Result<String, String> {
     Err(format!("No encuentro {program}. Instalalo o agregalo a PATH."))
 }
 
+/// Ejecuta un programa y devuelve su registro, donde FFmpeg escribe sus mediciones.
+pub fn report(program: &str, args: &[String]) -> Result<String, String> {
+    let path = find(program)?;
+    let mut log: Vec<u8> = Vec::new();
+    let exit = Command::builder(&path)
+        .args(args.iter().map(|a| a.as_str()))
+        .timeout_ms(12 * HOUR_MS)
+        .run(&Cancel::new(), |stream, bytes| {
+            if stream == Stream::Stderr && log.len() < 8000000 {
+                log.extend_from_slice(bytes);
+            }
+            Ok(())
+        })?;
+    match exit {
+        Exit::Code(0) => Ok(String::from_utf8_lossy(&log).to_string()),
+        other => Err(format!("{program} fallo ({other:?}): {}", tail(&log))),
+    }
+}
+
 /// Ejecuta un programa y devuelve su salida. Si falla, el error trae sus ultimas lineas.
 pub fn run(program: &str, args: &[String]) -> Result<Vec<u8>, String> {
     let path = find(program)?;

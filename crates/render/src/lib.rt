@@ -3,12 +3,15 @@
 //! Del proyecto al archivo de video.
 
 mod audio;
+mod color;
 mod layers;
 mod media;
 mod video;
 
+pub use audio::measure;
 pub use media::{audio_path, import};
-pub use video::{Quality, Spoken, Summary, frame, render};
+pub use color::table_path;
+pub use video::{Placed, Quality, Spoken, Summary, frame, layout, render, sheet};
 
 /// Resume un texto en 16 letras, para nombrar archivos de la cache. No es criptografico.
 pub fn hash(text: &str) -> String {
