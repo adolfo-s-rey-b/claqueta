@@ -6,30 +6,43 @@ Tú pones tus grabaciones, tus fotos, tu guion y tus ideas en una carpeta. Un ag
 para cortar, ordenar, titular, subtitular y exportar. Si algo no te gusta, se lo dices con tus palabras y lo corrige sin
 empezar de cero.
 
-> **En construcción.** Ya corta, une y exporta videos, transcribe la voz, elige las tomas según el guion y
-> pone subtítulos, títulos, cifras y fotos. También nivela el sonido, corrige el color y revisa el resultado. Los agentes la usan desde la terminal
-> o por MCP. Falta publicar la primera versión.
+> **Primera versión.** Funciona de principio a fin, pero solo se ha probado con videos y voces sintéticas. Falta usarla con grabaciones
+> de personas reales.
+
+## Empezar
+
+Necesitas Linux x86-64 con AVX2 y FFmpeg 5.1 o posterior. No hace falta tarjeta gráfica ni ser administrador.
+
+```sh
+curl -fsSLO https://github.com/adolfo-s-rey-b/claqueta/releases/latest/download/install.sh
+bash install.sh
+```
+
+Luego abre tu agente en la carpeta de tus grabaciones y pídele, por ejemplo:
+
+> Haz un video vertical de menos de un minuto con el guion de `guion.txt`, con subtítulos y la foto cuando hablo de ahorrar.
+
+La [guía](docs/es/guia.md) explica cómo pedir un video, cómo corregirlo y cómo grabar mejor. Más detalles en [Cómo instalarla](docs/es/instalacion.md).
 
 ![Muestra de títulos, cifras, listas, fotos y subtítulos](docs/imagenes/muestra.jpg)
 
 Cada elemento de la imagen es una línea de JSON sobre un fondo de prueba. Ver [Comandos](docs/es/comandos.md).
 
-## Estado
+## Qué hace
 
-| Etapa | Qué trae | Estado |
-|---|---|---|
-| 0. Base | Entorno de construcción, conexión con FFmpeg | Lista |
-| 1. Primer video | Importar, cortar, unir y exportar | Lista |
-| 2. Edición por texto | Transcripción, silencios, repeticiones, guion | Lista; falta probarla con voz real |
-| 3. Imagen | Subtítulos animados, títulos, fotos, formatos | Lista |
-| 4. Sonido, color y calidad | Mezcla, volumen, corrección, revisión automática | Lista |
-| 5. Agentes | Servidor MCP, guía de oficio, instalador | Lista |
-| 6. Versión 0.1.0 | Programa publicado para instalar | Pendiente |
+- **Entiende lo que dices.** Transcribe en tu computador, elige la mejor toma de cada frase del guion y quita silencios y errores.
+- **Pone la imagen.** Subtítulos que siguen la voz, títulos, cifras que suben, listas, fotos, acercamientos y transiciones.
+- **Cuida el sonido y el color.** Nivela la voz, baja la música al hablar, quita ruido parejo e iguala tomas.
+- **Saca varios formatos** del mismo proyecto: vertical, horizontal y cuadrado.
+- **Se revisa.** Le muestra imágenes al agente y le avisa de cortes en mitad de una palabra, textos que no caben o tramos negros.
+
+No genera video ni imágenes con IA, no sigue la cara de forma automática y no publica en redes.
 
 ## Ideas principales
 
 - **Tus originales nunca se modifican.** Cada edición queda escrita en un proyecto que se puede deshacer.
-- **Todo ocurre en tu computador y sin tarjeta gráfica.** Basta el procesador.
+- **La edición ocurre en tu computador y sin tarjeta gráfica.** Basta el procesador. El agente, en cambio, envía a su servicio la
+  transcripción y los cuadros que mira.
 - **El agente puede mirar lo que hizo.** Cada acción devuelve comprobaciones cortas, y hay vistas previas baratas.
 - **Los cálculos delicados están demostrados.** Que dividir un clip no cambie la imagen, o que quitar un tramo corra todo lo
   demás exactamente lo debido, no solo se prueba: se demuestra para cualquier caso. Ver [qué está demostrado](docs/PROOFS.md).

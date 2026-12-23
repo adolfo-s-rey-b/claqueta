@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## 0.1.0 (23 de diciembre de 2026)
 
 - Entorno de construcción aislado y reproducible para Rattle.
 - `time`: conversión exacta entre cuadros, muestras de audio y milisegundos, demostrada.
@@ -21,4 +21,5 @@
 - Servidor MCP con ocho herramientas, para clientes de la versión 2026-07-28 y anteriores.
 - `claqueta spec`, guía de oficio para agentes e instalador sin permisos de administrador.
 - Guías para quien pide el video, de instalación y glosario.
+- `copy`, para ajustar otro formato aparte. Los textos pueden ir a un lado y no se salen de la pantalla.
 - Prueba de viabilidad: Rattle dibuja cuadros y FFmpeg los convierte en video.
