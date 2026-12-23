@@ -1,0 +1,226 @@
+//! De la voz al texto, con whisper.cpp.
+
+use crate::{Sound, listen, round};
+use claqueta_render::{audio_path, cache, exists, hash};
+use claqueta_store::Project;
+use claqueta_sys::{run, words};
+use rattle_json::Serde;
+
+#[derive(Serde, Clone)]
+pub struct Word {
+    pub text: String,
+    pub from: f64,
+    pub to: f64,
+}
+
+/// Lo dicho en un original. Se guarda en `.claqueta/voz`, donde se puede corregir una palabra mal oida.
+#[derive(Serde, Clone)]
+pub struct Transcript {
+    pub media: String,
+    pub key: String,
+    pub model: String,
+    pub language: String,
+    pub words: Vec<Word>,
+}
+
+#[derive(Serde)]
+struct Output {
+    transcription: Vec<Segment>,
+}
+
+#[derive(Serde)]
+struct Segment {
+    text: String,
+    #[serde(default)]
+    tokens: Vec<Token>,
+}
+
+#[derive(Serde)]
+struct Token {
+    text: String,
+    offsets: Span,
+    #[serde(default)]
+    t_dtw: i64,
+}
+
+#[derive(Serde)]
+struct Span {
+    from: i64,
+}
+
+/// Nombre corto, archivo y variante que whisper.cpp necesita para medir los tiempos.
+const MODELS: [(&str, &str, &str); 2] = [
+    ("turbo", "ggml-large-v3-turbo-q5_0.bin", "large.v3.turbo"),
+    ("small", "ggml-small-q5_1.bin", "small"),
+];
+
+fn model_file(file: &str) -> Result<String, String> {
+    let mut folders: Vec<String> = Vec::new();
+    if let Ok(dir) = std::env::var("CLAQUETA_MODELS") {
+        folders.push(dir);
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        folders.push(format!("{home}/.local/share/claqueta/models"));
+    }
+    for folder in folders.iter() {
+        let path = format!("{folder}/{file}");
+        if exists(&path) {
+            return Ok(path);
+        }
+    }
+    Err(format!("Falta el modelo de voz {file}. Descargalo con tools/models o indica su carpeta en CLAQUETA_MODELS."))
+}
+
+fn file_of(dir: &str, id: &str) -> String {
+    format!("{dir}/.claqueta/voz/{id}.json")
+}
+
+/// La transcripcion guardada, si la hay.
+pub fn load(dir: &str, id: &str) -> Result<Option<Transcript>, String> {
+    let path = file_of(dir, id);
+    if !exists(&path) {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    rattle_json::from_str(&text).map(Some).map_err(|e| format!("{path} esta danado: {e}"))
+}
+
+pub fn transcribe(dir: &str, p: &Project, id: &str, model: &str, language: &str) -> Result<Transcript, String> {
+    let media = p.find(id)?;
+    let sound = listen(dir, p, id)?;
+    let (_, file, variant) = MODELS.iter().find(|m| m.0 == model)
+        .ok_or(format!("No conozco el modelo \"{model}\". Hay: turbo, small."))?;
+    if language.is_empty() || !language.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err("El idioma va como es, en o auto.".to_string());
+    }
+    let stem = format!("{}/w-{}", cache(dir)?, hash(&format!("v1 {} {file} {language}", media.key)));
+    let raw = format!("{stem}.json");
+    if !exists(&raw) {
+        let model = model_file(file)?;
+        let wav = format!("{stem}.wav");
+        let mut args = words("-v error -nostdin -y -f s16le -ac 2 -ar");
+        args.push(format!("{}", p.sample_rate));
+        args.push("-i".to_string());
+        args.push(audio_path(dir, &media.key));
+        args.extend(words("-ac 1 -ar 16000 -c:a pcm_s16le"));
+        args.push(wav.clone());
+        run("ffmpeg", &args)?;
+        // Sin memoria de lo anterior (-mc 0) no se queda repitiendo una frase en grabaciones largas.
+        let mut args = words("-np -nfa -ng -mc 0 -ojf -t");
+        args.push(format!("{}", threads()));
+        for (name, value) in [("-m", model.as_str()), ("-l", language), ("-dtw", *variant),
+            ("-of", &format!("{stem}.parte")), ("-f", wav.as_str())]
+        {
+            args.push(name.to_string());
+            args.push(value.to_string());
+        }
+        let result = run("whisper-cli", &args);
+        let _ = std::fs::remove_file(&wav);
+        result?;
+        std::fs::rename(format!("{stem}.parte.json"), &raw).map_err(|e| format!("whisper-cli no dejo su resultado: {e}"))?;
+    }
+    let bytes = std::fs::read(&raw).map_err(|e| format!("{raw}: {e}"))?;
+    // Un token puede traer media letra con tilde. El texto completo del segmento si esta sano.
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    let output: Output = rattle_json::from_str(&text).map_err(|e| format!("whisper-cli respondio algo inesperado: {e}"))?;
+    let t = Transcript {
+        media: id.to_string(),
+        key: media.key.clone(),
+        model: model.to_string(),
+        language: language.to_string(),
+        words: place(&rough(&output), &sound),
+    };
+    let folder = format!("{dir}/.claqueta/voz");
+    std::fs::create_dir_all(&folder).map_err(|e| format!("{folder}: {e}"))?;
+    let path = file_of(dir, id);
+    let text = rattle_json::to_string_pretty(&t).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))?;
+    Ok(t)
+}
+
+/// Un hilo por nucleo real: con mas, whisper.cpp no va mas rapido.
+fn threads() -> u64 {
+    let info = std::fs::read_to_string("/proc/cpuinfo").unwrap_or(String::new());
+    let count = info.lines().filter(|l| l.starts_with("processor")).count() as u64;
+    if count < 4 { 2 } else if count > 16 { 8 } else { count / 2 }
+}
+
+/// Palabras con el momento aproximado que da whisper.cpp.
+fn rough(output: &Output) -> Vec<(String, f64)> {
+    let mut all = Vec::new();
+    for s in output.transcription.iter() {
+        let mut found: Vec<(String, f64)> = Vec::new();
+        for t in s.tokens.iter() {
+            if t.text.starts_with("[_") || t.text.starts_with("<|") {
+                continue;
+            }
+            if t.text.starts_with(' ') || found.is_empty() {
+                let at = if t.t_dtw > 0 { t.t_dtw as f64 / 100.0 } else { t.offsets.from as f64 / 1000.0 };
+                found.push((t.text.trim().to_string(), at));
+            } else if let Some(last) = found.last_mut() {
+                last.0.push_str(&t.text);
+            }
+        }
+        let whole: Vec<&str> = s.text.split_whitespace().collect();
+        if whole.len() == found.len() {
+            for (i, w) in whole.iter().enumerate() {
+                found[i].0 = w.to_string();
+            }
+        }
+        // Las notas como [Musica] o (risas) no son palabras dichas.
+        let note = s.text.trim().starts_with('[') || s.text.trim().starts_with('(');
+        for one in found {
+            if !note && one.0.chars().any(|c| c.is_alphanumeric()) {
+                all.push(one);
+            }
+        }
+    }
+    all
+}
+
+/// Ajusta cada palabra al sonido: la que sigue a una pausa empieza justo al acabar la pausa.
+fn place(rough: &[(String, f64)], sound: &Sound) -> Vec<Word> {
+    let mut done: Vec<Word> = Vec::new();
+    for (text, t) in rough.iter() {
+        let before = done.last().map(|w| w.from).unwrap_or(-1.0);
+        let mut from = t - 0.1;
+        let mut invented = false;
+        for (a, b) in sound.pauses.iter() {
+            if *b > before + 0.02 && *b >= t - 0.45 && *b <= t + 0.15 {
+                from = *b;
+                break;
+            }
+            if a < t && t < b {
+                // Dentro de un silencio: o se retraso un poco, o whisper invento la palabra.
+                invented = t - a > 0.7;
+                from = a - 0.15;
+                break;
+            }
+        }
+        if invented {
+            continue;
+        }
+        if from < before + 0.02 {
+            from = before + 0.02;
+        }
+        if from < 0.0 {
+            from = 0.0;
+        }
+        if from < sound.seconds {
+            done.push(Word { text: text.clone(), from, to: sound.seconds });
+        }
+    }
+    for i in 0..done.len() {
+        let from = done[i].from;
+        let mut to = if i + 1 < done.len() { done[i + 1].from } else { sound.seconds };
+        for (a, _) in sound.pauses.iter() {
+            if *a > from + 0.03 && *a < to {
+                to = *a;
+                break;
+            }
+        }
+        done[i].from = round(from);
+        done[i].to = round(to);
+    }
+    done
+}

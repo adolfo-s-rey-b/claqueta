@@ -6,7 +6,8 @@ Tú pones tus grabaciones, tus fotos, tu guion y tus ideas en una carpeta. Un ag
 para cortar, ordenar, titular, subtitular y exportar. Si algo no te gusta, se lo dices con tus palabras y lo corrige sin
 empezar de cero.
 
-> **En construcción.** Ya importa, corta, une y exporta videos por comandos. Todavía no transcribe ni pone textos.
+> **En construcción.** Ya corta, une y exporta videos, transcribe la voz y elige las tomas según el guion. Todavía no pone
+> textos ni fotos.
 
 ## Estado
 
@@ -14,7 +15,7 @@ empezar de cero.
 |---|---|---|
 | 0. Base | Entorno de construcción, conexión con FFmpeg | Lista |
 | 1. Primer video | Importar, cortar, unir y exportar | Lista |
-| 2. Edición por texto | Transcripción, silencios, repeticiones, guion | Pendiente |
+| 2. Edición por texto | Transcripción, silencios, repeticiones, guion | Lista; falta probarla con voz real |
 | 3. Imagen | Subtítulos animados, títulos, fotos, formatos | Pendiente |
 | 4. Sonido, color y calidad | Mezcla, volumen, corrección, revisión automática | Pendiente |
 | 5. Agentes | Servidor MCP, guía de oficio, instalador | Pendiente |

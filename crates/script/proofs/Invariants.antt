@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc
+from RattleGenerated.Prelude use length, ℕ, ◌++◌, ◌≡◌, ◌≤◌, ◌+◌
+from Rattle.claqueta_script.crate.given use pauses-given, step-given
+use Rattle.claqueta_script.specs as specs
+
+abbrev pub pauses {𝓁} : pauses-given {𝓁, _}
+pauses = record {
+  loop-q = λ now. (now.since ≤ now.at) × (now.at + length now.q-iterator ≡ length now.quiet.now)
+    × (now.done ++ specs.pauses now.least now.since now.at now.q-iterator
+        ≡ specs.pauses now.least 0 0 now.quiet.now);
+}
+
+abbrev pub step {𝓁} : step-given {𝓁, _}
+step = record {
+  loop-up = λ now. (now.done ++ specs.step now.x now.diag now.last now.up-iterator
+        ≡ specs.step now.x now.above now.left now.row.now)
+    × (now.diag.cost ≤ now.bound) × (now.last.cost ≤ suc now.bound)
+    × ((col : ℕ) × specs.Bounded now.bound col now.up-iterator);
+}

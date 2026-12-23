@@ -3,6 +3,7 @@
 //! claqueta: cada orden responde con un solo JSON.
 
 use claqueta_render::{Quality, frame, import, render};
+use claqueta_speech::{Phrase, Repeat, Transcript, Word, compare, fillers, phrases, repeats, silences, spoken, transcribe};
 use claqueta_store::{Edit, Project, apply, create, load, save, undo};
 use rattle_json::{Json, json, to_value};
 
@@ -12,6 +13,10 @@ const HELP: &str = "claqueta: editor de video para agentes
   claqueta import CARPETA ARCHIVO... [--id NOMBRE]
   claqueta apply CARPETA EDICIONES.json      (o - para leer de la entrada)
   claqueta show CARPETA
+  claqueta transcribe CARPETA [MATERIAL...] [--model turbo|small] [--language es]
+  claqueta transcript CARPETA [MATERIAL] [--words]   sin MATERIAL: lo que se oye en el video editado
+  claqueta script CARPETA GUION.txt                  tomas de cada frase, faltantes y ediciones propuestas
+  claqueta pauses CARPETA [--min 0.5] [--keep 0.2]   silencios del video y ediciones para quitarlos
   claqueta frame CARPETA SEGUNDOS IMAGEN.png
   claqueta render CARPETA SALIDA.mp4 [--draft]
   claqueta undo CARPETA
@@ -32,18 +37,41 @@ struct Args {
     size: Option<String>,
     fps: Option<String>,
     id: Option<String>,
+    model: Option<String>,
+    language: Option<String>,
+    least: Option<String>,
+    keep: Option<String>,
     draft: bool,
+    words: bool,
+}
+
+fn value(name: &str, next: Option<String>) -> Result<String, String> {
+    next.ok_or(format!("Falta el valor de {name}."))
+}
+
+fn length(name: &str, text: &Option<String>, usual: f64) -> Result<f64, String> {
+    let v: f64 = match text {
+        Some(t) => t.parse().map_err(|_| format!("{name} va en segundos."))?,
+        None => usual,
+    };
+    if v >= 0.0 && v <= 60.0 { Ok(v) } else { Err(format!("{name} debe estar entre 0 y 60 segundos.")) }
 }
 
 fn args() -> Result<Args, String> {
-    let mut a = Args { plain: Vec::new(), size: None, fps: None, id: None, draft: false };
+    let mut a = Args { plain: Vec::new(), size: None, fps: None, id: None, model: None, language: None, least: None, keep: None,
+        draft: false, words: false };
     let mut all = std::env::args().skip(1);
     while let Some(word) = all.next() {
         match word.as_str() {
             "--draft" => a.draft = true,
-            "--size" => a.size = Some(all.next().ok_or("Falta el valor de --size.".to_string())?),
-            "--fps" => a.fps = Some(all.next().ok_or("Falta el valor de --fps.".to_string())?),
-            "--id" => a.id = Some(all.next().ok_or("Falta el valor de --id.".to_string())?),
+            "--words" => a.words = true,
+            "--size" => a.size = Some(value(&word, all.next())?),
+            "--fps" => a.fps = Some(value(&word, all.next())?),
+            "--id" => a.id = Some(value(&word, all.next())?),
+            "--model" => a.model = Some(value(&word, all.next())?),
+            "--language" => a.language = Some(value(&word, all.next())?),
+            "--min" => a.least = Some(value(&word, all.next())?),
+            "--keep" => a.keep = Some(value(&word, all.next())?),
             other if other.starts_with("--") => return Err(format!("No existe la opcion {other}.")),
             _ => a.plain.push(word),
         }
@@ -107,9 +135,51 @@ struct Row { track: String, media: String, start: f64, end: f64, from: f64, to: 
 #[derive(rattle_json::Serde)]
 struct Done<T> { ok: bool, revision: u64, result: T }
 
+/// Quita los campos vacios, para que la respuesta sea corta.
+fn tidy(value: Json) -> Json {
+    match value {
+        Json::Array(list) => Json::Array(list.into_iter().map(tidy).collect()),
+        Json::Object(map) => Json::Object(map.into_iter().filter(|(_, v)| *v != Json::Null).map(|(k, v)| (k, tidy(v))).collect()),
+        other => other,
+    }
+}
+
 fn done<T: rattle_json::Serialize>(p: &Project, result: T) -> Result<String, String> {
     let value = to_value(&result).map_err(|e| e.to_string())?;
-    Ok(json!({"ok": true, "revision": p.revision, "result": value}).encode())
+    Ok(json!({"ok": true, "revision": p.revision, "result": tidy(value)}).encode())
+}
+
+#[derive(rattle_json::Serde)]
+struct Text {
+    phrases: Vec<Phrase>,
+    repeats: Vec<Repeat>,
+    fillers: Vec<Phrase>,
+    words: Option<Vec<Word>>,
+}
+
+fn text(words: Vec<Word>, detail: bool) -> Text {
+    let phrases = phrases(&words);
+    Text { repeats: repeats(&phrases), fillers: fillers(&words), phrases, words: if detail { Some(words) } else { None } }
+}
+
+#[derive(rattle_json::Serde)]
+struct Silences { silences: u64, seconds: f64, edits: Vec<Edit> }
+
+#[derive(rattle_json::Serde)]
+struct Heard { media: String, words: u64, seconds: f64 }
+
+/// Las transcripciones de todo el material que tenga.
+fn transcripts(dir: &str, p: &Project) -> Result<Vec<Transcript>, String> {
+    let mut all = Vec::new();
+    for m in p.media.iter() {
+        if let Some(t) = claqueta_speech::load(dir, &m.id)? {
+            all.push(t);
+        }
+    }
+    if all.is_empty() {
+        return Err("No hay nada transcrito. Usa primero: claqueta transcribe CARPETA".to_string());
+    }
+    Ok(all)
 }
 
 fn run() -> Result<String, String> {
@@ -148,6 +218,53 @@ fn run() -> Result<String, String> {
         }
         ["show", dir] => Ok(show(&load(dir)?)?.encode()),
         ["undo", dir] => Ok(show(&undo(dir)?)?.encode()),
+        ["transcribe", dir, ids @ ..] => {
+            let p = load(dir)?;
+            let mut done_list = Vec::new();
+            for m in p.media.iter() {
+                let asked = ids.iter().any(|id| *id == m.id.as_str());
+                // Sin nombres, transcribe lo que tenga imagen y sonido: la musica suelta no.
+                if asked || (ids.is_empty() && m.has_audio && m.has_video) {
+                    let t = transcribe(dir, &p, &m.id, a.model.as_deref().unwrap_or("turbo"), a.language.as_deref().unwrap_or("es"))?;
+                    done_list.push(Heard { media: m.id.clone(), words: t.words.len() as u64, seconds: seconds(&p, m.frames) });
+                }
+            }
+            for id in ids.iter() {
+                p.find(id)?;
+            }
+            if done_list.is_empty() {
+                return Err("No hay material con imagen y sonido para transcribir.".to_string());
+            }
+            done(&p, done_list)
+        }
+        ["transcript", dir] => {
+            let p = load(dir)?;
+            transcripts(dir, &p)?;
+            done(&p, text(spoken(dir, &p)?, a.words))
+        }
+        ["transcript", dir, id] => {
+            let p = load(dir)?;
+            p.find(id)?;
+            let t = claqueta_speech::load(dir, id)?.ok_or(format!("\"{id}\" no esta transcrito. Usa: claqueta transcribe CARPETA {id}"))?;
+            done(&p, text(t.words, a.words))
+        }
+        ["script", dir, file] => {
+            let p = load(dir)?;
+            let script = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            done(&p, compare(&script, &transcripts(dir, &p)?)?)
+        }
+        ["pauses", dir] => {
+            let p = load(dir)?;
+            let cuts = silences(dir, &p, length("--min", &a.least, 0.5)?, length("--keep", &a.keep, 0.2)?)?;
+            let mut total = 0.0;
+            // Del final al principio: asi los tiempos siguen valiendo mientras se aplican.
+            let mut edits = Vec::new();
+            for (from, to) in cuts.iter().rev() {
+                total += to - from;
+                edits.push(Edit::remove(*from, *to));
+            }
+            done(&p, Silences { silences: cuts.len() as u64, seconds: (total * 100.0 + 0.5).floor() / 100.0, edits })
+        }
         ["frame", dir, at, out] => {
             let p = load(dir)?;
             let t: f64 = at.parse().map_err(|_| "El momento va en segundos.".to_string())?;

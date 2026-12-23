@@ -1,0 +1,56 @@
+//! El volumen de una grabacion, cada 10 milisegundos.
+
+use claqueta_render::audio_path;
+use claqueta_store::Project;
+use std::fs::File;
+use std::io::{BufReader, Read};
+
+/// Ventanas por segundo.
+const WINDOWS: u64 = 100;
+/// Silencios mas cortos son parte de una palabra.
+const SHORTEST: u64 = 18;
+
+pub struct Sound {
+    pub seconds: f64,
+    /// Por debajo de este volumen, en dB, se considera silencio.
+    pub threshold: f64,
+    /// Pausas, en segundos del original.
+    pub pauses: Vec<(f64, f64)>,
+}
+
+/// Encuentra las pausas de un original. El limite se ajusta al ruido de fondo de cada grabacion.
+pub fn listen(dir: &str, p: &Project, id: &str) -> Result<Sound, String> {
+    let media = p.find(id)?;
+    if !media.has_audio {
+        return Err(format!("\"{id}\" no tiene sonido."));
+    }
+    let path = audio_path(dir, &media.key);
+    let file = File::open(&path).map_err(|e| format!("{path}: {e}. Vuelve a importar \"{id}\"."))?;
+    let mut reader = BufReader::with_capacity(1 << 16, file);
+    let size = (p.sample_rate / WINDOWS) as usize;
+    let mut bytes = vec![0u8; size * 4];
+    let mut levels: Vec<f64> = Vec::new();
+    while reader.read_exact(&mut bytes).is_ok() {
+        let mut sum = 0.0f64;
+        for i in 0..size * 2 {
+            let x = i16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]) as f64 / 32768.0;
+            sum += x * x;
+        }
+        let mean = sum / (size * 2) as f64;
+        levels.push(if mean < 1e-7 { -70.0 } else { 10.0 * mean.log10() });
+    }
+    if levels.is_empty() {
+        return Err(format!("\"{id}\" es demasiado corto."));
+    }
+    let mut sorted = levels.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let noise = sorted[sorted.len() / 20];
+    let voice = sorted[sorted.len() * 19 / 20];
+    // Si casi no hay diferencia, no hay pausas claras y es mejor no inventarlas.
+    let threshold = if voice - noise < 12.0 { noise - 1.0 } else { noise + 0.4 * (voice - noise) };
+    let quiet: Vec<bool> = levels.iter().map(|l| *l < threshold).collect();
+    let per = WINDOWS as f64;
+    let pauses = claqueta_script::pauses(&quiet, SHORTEST).iter()
+        .map(|p| (p.start as f64 / per, p.end as f64 / per)).collect();
+    Ok(Sound { seconds: levels.len() as f64 / per, threshold, pauses })
+}

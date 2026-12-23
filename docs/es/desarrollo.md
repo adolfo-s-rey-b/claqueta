@@ -11,6 +11,11 @@ tools/dev bazel build //...          # desde entonces, sin internet
 `tools/dev` ejecuta los comandos en un contenedor sin red ni privilegios, que solo ve este repositorio y la carpeta del compilador.
 Se hace así porque nadie ha auditado el compilador. `tools/dev --parar` lo elimina.
 
+## El modelo de voz
+
+`tools/setup` descarga el modelo pequeño para las pruebas. Para editar, `tools/models` baja el grande (574 MB) y comprueba su huella.
+`CLAQUETA_MODELS` indica otra carpeta. whisper.cpp ya viene compilado en el contenedor.
+
 ## El compilador
 
 Anthropic publica solo el código fuente, y fabricarlo toma horas. `tools/setup` usa un binario fabricado por voluntarios a partir

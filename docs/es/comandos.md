@@ -36,6 +36,23 @@ tiempos siguientes ya cuentan con el hueco cerrado.
 - `focus_x` y `focus_y`: qué parte conservar al recortar, de 0 a 1.
 - `volume_db`: de -60 a 20.
 
+## Editar por lo que se dice
+
+```sh
+claqueta transcribe video                 # todo el material con imagen y sonido
+claqueta transcript video toma-1          # frases, repeticiones y muletillas de un original
+claqueta script video guion.txt           # qué toma usar para cada frase del guion
+claqueta transcript video                 # lo que se oye en el video ya editado
+claqueta pauses video --min 0.5 --keep 0.2
+```
+
+- `transcribe` usa el modelo `turbo`. `--model small` es más rápido y se equivoca más. `--language` es `es` si no se indica.
+- La transcripción queda en `.claqueta/voz/`. Ahí se corrige una palabra mal oída; volver a transcribir borra la corrección.
+- `script` busca cada frase en todo el material. Para cada una muestra las tomas, cuántas palabras cambian (`changes`) y la elegida
+  (`chosen`): la más fiel, y entre iguales, la última. `missing` son las frases sin grabar; `extra`, lo que se dijo fuera del guion.
+- En el guion se saltan los títulos con `#` y las indicaciones entre `[corchetes]`.
+- `script` y `pauses` no cambian el video. Devuelven `edits`, una lista lista para `apply` que se puede ajustar antes.
+
 ## Límites actuales
 
 `set` cambia el primer clip que encuentra en ese momento, empezando por la pista principal. Aún no se pueden importar fotos.
