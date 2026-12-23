@@ -1,6 +1,6 @@
 //! Importar: medir un original y sacar una copia de trabajo con cuadros constantes.
 
-use crate::{cache, exists, hash, make, own};
+use crate::{cache, exists, hash, make};
 use claqueta_store::{Media, Project};
 use claqueta_sys::{run, words};
 use rattle_json::{Json, Serde};
@@ -87,6 +87,9 @@ pub fn import(dir: &str, p: &mut Project, path: &str, id: Option<String>) -> Res
     };
     if id.is_empty() || !id.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
         return Err("El nombre solo puede tener letras, numeros, - y _.".to_string());
+    }
+    if claqueta_store::DRAWN.contains(&id.as_str()) {
+        return Err(format!("\"{id}\" ya es el nombre de un fondo de Claqueta. Usa otro con --id."));
     }
     if p.media.iter().any(|m| m.id == id) {
         return Err(format!("Ya hay material llamado \"{id}\"."));
@@ -214,16 +217,7 @@ fn drawing(full: &str, copy: &str) -> Result<(u64, u64), String> {
     let image = claqueta_draw::vector(&bytes).map_err(|e| format!("{full}: {e}"))?;
     let (w, h) = (image.width as u64, image.height as u64);
     if !exists(copy) {
-        let raw = format!("{copy}.{}.rgba", own());
-        std::fs::write(&raw, &image.pixels).map_err(|e| format!("{raw}: {e}"))?;
-        let mut args = words("-v error -nostdin -y -f rawvideo -pix_fmt rgba -s");
-        args.push(format!("{w}x{h}"));
-        args.push("-i".to_string());
-        args.push(raw.clone());
-        args.extend(words("-frames:v 1 -update 1"));
-        let result = make(copy, args);
-        let _ = std::fs::remove_file(&raw);
-        result?;
+        crate::card::save(copy, &image.pixels, w, h)?;
     }
     Ok((w, h))
 }
@@ -250,6 +244,9 @@ fn fresh_id(p: &Project, full: &str) -> String {
         id.push_str("material");
     }
     let base = id.clone();
+    if claqueta_store::DRAWN.contains(&id.as_str()) {
+        id = format!("{base}-0");
+    }
     let mut n = 2;
     while p.media.iter().any(|m| m.id == id) {
         id = format!("{base}-{n}");

@@ -1,7 +1,7 @@
 //! Las operaciones que pide el agente. Un lote se aplica entero o no se aplica.
 
-use crate::{Color, Item, Place, Project, Track, Transition};
-use claqueta_draw::{Caption, Graphic};
+use crate::{DRAWN, Item, Logo, Media, Place, Project, Track, Transition};
+use claqueta_draw::{Caption, Graphic, KINDS, check_color};
 use claqueta_timeline::{Clip, MAX_FRAMES};
 use rattle_json::Serde;
 
@@ -58,6 +58,24 @@ pub struct Edit {
     pub like: Option<String>,
     pub target: Option<f64>,
     pub seconds: Option<f64>,
+    pub exit: Option<String>,
+    pub angle: Option<f64>,
+    pub color: Option<String>,
+    pub text_color: Option<String>,
+    pub values: Option<Vec<f64>>,
+    pub count: Option<u64>,
+    pub quiet: Option<bool>,
+    pub height: Option<f64>,
+    pub border: Option<String>,
+    pub blur: Option<f64>,
+    pub look: Option<String>,
+    pub focus_x_to: Option<f64>,
+    pub focus_y_to: Option<f64>,
+    pub behind: Option<bool>,
+    pub cutout: Option<bool>,
+    pub logo: Option<String>,
+    pub fade_in: Option<f64>,
+    pub fade_out: Option<f64>,
 }
 
 impl Edit {
@@ -138,7 +156,12 @@ fn share(name: &str, value: Option<f64>, usual: f64) -> Result<f64, String> {
 
 /// Prepara el clip que piden `media`, `from`, `to` y `speed`, puesto en `start`.
 fn clip(p: &mut Project, e: &Edit, start: u64, notes: &mut Vec<String>) -> Result<(Clip, bool, bool), String> {
-    let id = e.media.clone().ok_or("Falta \"media\".".to_string())?;
+    let mut id = e.media.clone().ok_or("Falta \"media\".".to_string())?;
+    if DRAWN.contains(&id.as_str()) {
+        id = drawn(p, &id, e.style.as_deref(), e.color.as_deref())?;
+    } else if e.style.is_some() || e.color.is_some() {
+        return Err("\"style\" y \"color\" solo sirven con \"card\" y \"shade\". Para corregir una toma usa \"exposure\" o \"saturation\".".to_string());
+    }
     let media = p.find(&id)?.clone();
     let from = if e.from.is_some() { frame(p, "from", e.from)? } else { 0 };
     let mut to = if e.to.is_some() {
@@ -162,13 +185,32 @@ fn clip(p: &mut Project, e: &Edit, start: u64, notes: &mut Vec<String>) -> Resul
     if len == 0 || start + len > MAX_FRAMES {
         return Err("El clip queda demasiado corto o demasiado largo.".to_string());
     }
-    let mut item = Item { media: id, fit: "fill".to_string(), focus_x: 0.5, focus_y: 0.5, volume_db: 0.0, zoom: 1.0, zoom_to: 1.0,
-        span: len, place: None, enter: "none".to_string(), transition: None,
-        clean: false, even: false, duck: false, color: Color::none() };
+    let mut item = Item::new(&id, len);
     look(&mut item, e, p.fps_num as f64 / p.fps_den as f64)?;
     p.items.push(item);
     let c = Clip { item: (p.items.len() - 1) as u32, start, len, origin: from, skip: 0, num, den };
     Ok((c, media.has_video, media.has_audio))
+}
+
+/// El fondo dibujado que se pide. Si ya hay uno igual, es ese mismo.
+fn drawn(p: &mut Project, kind: &str, style: Option<&str>, color: Option<&str>) -> Result<String, String> {
+    let styles: &[&str] = if kind == "card" { &["plain", "gradient", "blocks"] } else { &["top", "bottom"] };
+    let style = choice("style", style.unwrap_or(styles[0]), styles)?;
+    let color = color.unwrap_or(if kind == "card" { "primary" } else { "ink" });
+    check_color("color", color)?;
+    let mut id = kind.to_string();
+    let mut n = 1;
+    let fresh = |id: &str, p: &Project| Media::drawn(id, kind, &style, color, p.width, p.height, 1000000);
+    while let Some(m) = p.media.iter().find(|m| m.id == id) {
+        if m.path == fresh(&id, p).path {
+            return Ok(id);
+        }
+        n += 1;
+        id = format!("{kind}-{n}");
+    }
+    let m = fresh(&id, p);
+    p.media.push(m);
+    Ok(id)
 }
 
 fn choice(name: &str, value: &str, allowed: &[&str]) -> Result<String, String> {
@@ -191,20 +233,49 @@ fn look(item: &mut Item, e: &Edit, fps: f64) -> Result<(), String> {
     }
     item.zoom = within("zoom", Some(item.zoom), 1.0, 1.0, 4.0)?;
     item.zoom_to = within("zoom_to", e.zoom_to, item.zoom_to, 1.0, 4.0)?;
-    if e.width.is_some() || (item.place.is_some() && (e.x.is_some() || e.y.is_some() || e.radius.is_some())) {
-        let old = item.place.clone().unwrap_or(Place { x: 0.5, y: 0.5, width: 0.5, radius: 0.04 });
+    if e.width.is_some() || (item.place.is_some() && (e.x.is_some() || e.y.is_some() || e.radius.is_some() || e.height.is_some())) {
+        // Una franja de lado a lado va con esquinas rectas.
+        let strip = e.height.is_some() || e.width == Some(1.0);
+        let old = item.place.clone().unwrap_or(Place { x: 0.5, y: 0.5, width: 0.5, radius: if strip { 0.0 } else { 0.04 }, height: None });
         item.place = Some(Place {
             x: within("x", e.x, old.x, 0.0, 1.0)?,
             y: within("y", e.y, old.y, 0.0, 1.0)?,
             width: within("width", e.width, old.width, 0.02, 1.0)?,
             radius: within("radius", e.radius, old.radius, 0.0, 0.5)?,
+            height: if e.height.is_some() { Some(within("height", e.height, 0.5, 0.02, 1.0)?) } else { old.height },
         });
         if item.enter == "none" && e.enter.is_none() {
             item.enter = "fade".to_string();
         }
-    } else if e.x.is_some() || e.y.is_some() || e.radius.is_some() {
-        return Err("\"x\", \"y\" y \"radius\" necesitan \"width\", el ancho del apoyo.".to_string());
+    } else if e.x.is_some() || e.y.is_some() || e.radius.is_some() || e.height.is_some() {
+        return Err("\"x\", \"y\", \"radius\" y \"height\" necesitan \"width\", el ancho del apoyo.".to_string());
     }
+    item.angle = within("angle", e.angle, item.angle, -180.0, 180.0)?;
+    let clear = |new: &Option<String>, old: &String| match new {
+        Some(v) if v == "none" => String::new(),
+        Some(v) => v.clone(),
+        None => old.clone(),
+    };
+    item.border = clear(&e.border, &item.border);
+    if !item.border.is_empty() {
+        check_color("border", &item.border)?;
+    }
+    if item.place.is_none() && (item.angle != 0.0 || !item.border.is_empty()) {
+        return Err("\"angle\" y \"border\" necesitan \"width\", el ancho del apoyo.".to_string());
+    }
+    item.blur = share("blur", e.blur, item.blur)?;
+    if let Some(v) = &e.look { item.look = choice("look", v, &["none", "mono", "retro"])?; }
+    if let Some(v) = &e.logo {
+        // "auto" vuelve al logo de todo el video.
+        if v != "none" && v != "auto" {
+            check_color("logo", v)?;
+        }
+        item.logo = if v == "auto" { String::new() } else { v.clone() };
+    }
+    item.behind = e.behind.unwrap_or(item.behind);
+    item.cutout = e.cutout.unwrap_or(item.cutout);
+    item.fade_in = within("fade_in", e.fade_in, item.fade_in, 0.0, 30.0)?;
+    item.fade_out = within("fade_out", e.fade_out, item.fade_out, 0.0, 30.0)?;
     item.clean = e.clean.unwrap_or(item.clean);
     item.even = e.even.unwrap_or(item.even);
     item.duck = e.duck.unwrap_or(item.duck);
@@ -220,23 +291,23 @@ fn look(item: &mut Item, e: &Edit, fps: f64) -> Result<(), String> {
     item.color.lut = optional(&e.lut, &item.color.lut);
     item.color.like = optional(&e.like, &item.color.like);
     if let Some(v) = &e.enter {
-        item.enter = choice("enter", v, &["none", "fade", "slide"])?;
+        item.enter = choice("enter", v, &["none", "fade", "slide", "rise", "grow", "blur"])?;
     }
+    if let Some(v) = &e.exit { item.exit = choice("exit", v, &["none", "fade", "drop", "slide"])?; }
     if let Some(kind) = &e.transition {
         item.transition = if kind == "cut" { None } else {
-            let kind = choice("transition", kind, &["cut", "fade", "slide", "zoom", "flash"])?;
+            let kind = choice("transition", kind, &["cut", "fade", "slide", "up", "zoom", "flash", "whip"])?;
             let seconds = within("transition_seconds", e.transition_seconds, 0.4, 0.1, 2.0)?;
             Some(Transition { kind, frames: ((seconds * fps / 2.0 + 0.5) as u64).max(1) * 2 })
         };
     }
     if let Some(fit) = &e.fit {
-        if fit != "fill" && fit != "fit" {
-            return Err("\"fit\" debe ser \"fill\" o \"fit\".".to_string());
-        }
-        item.fit = fit.clone();
+        item.fit = choice("fit", fit, &["fill", "fit", "blur"])?;
     }
     item.focus_x = share("focus_x", e.focus_x, item.focus_x)?;
     item.focus_y = share("focus_y", e.focus_y, item.focus_y)?;
+    if e.focus_x_to.is_some() { item.focus_x_to = Some(share("focus_x_to", e.focus_x_to, 0.5)?); }
+    if e.focus_y_to.is_some() { item.focus_y_to = Some(share("focus_y_to", e.focus_y_to, 0.5)?); }
     if let Some(v) = e.volume_db {
         if !(v >= -60.0 && v <= 20.0) {
             return Err("\"volume_db\" debe estar entre -60 y 20.".to_string());
@@ -283,7 +354,15 @@ fn describe(g: &mut Graphic, e: &Edit) -> Result<(), String> {
     if let Some(v) = e.end_value { g.end_value = v; }
     if e.y.is_some() { g.y = Some(share("y", e.y, 0.5)?); }
     if e.x.is_some() { g.x = Some(share("x", e.x, 0.5)?); }
-    if let Some(v) = &e.enter { g.enter = choice("enter", v, &["none", "fade", "slide", "pop"])?; }
+    if let Some(v) = &e.enter { g.enter = v.clone(); }
+    if let Some(v) = &e.exit { g.exit = v.clone(); }
+    if let Some(v) = &e.style { g.style = v.clone(); }
+    if let Some(v) = &e.color { g.color = v.clone(); }
+    if let Some(v) = &e.text_color { g.text_color = v.clone(); }
+    if let Some(v) = &e.values { g.values = v.clone(); }
+    if let Some(v) = e.angle { g.angle = v; }
+    if let Some(v) = e.count { g.count = v; }
+    if let Some(v) = e.quiet { g.quiet = v; }
     g.size = within("size", e.size, g.size, 0.3, 3.0)?;
     claqueta_draw::check(g)
 }
@@ -413,6 +492,13 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             let c = if kind == "video" { p.video[level].clips[i].clone() } else { p.audio[level].clips[i].clone() };
             let mut fresh = p.items[c.item as usize].clone();
             look(&mut fresh, e, fps)?;
+            if e.color.is_some() || e.style.is_some() {
+                let old = p.find(&fresh.media)?.clone();
+                let Some((kind, style, color)) = old.drawing() else {
+                    return Err("\"style\" y \"color\" solo sirven con \"card\" y \"shade\".".to_string());
+                };
+                fresh.media = drawn(p, kind, Some(e.style.as_deref().unwrap_or(style)), Some(e.color.as_deref().unwrap_or(color)))?;
+            }
             p.items.push(fresh);
             let id = (p.items.len() - 1) as u32;
             // La voz y la imagen del mismo clip comparten sus datos.
@@ -445,11 +531,13 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
         "graphic" => {
             let kind = e.kind.as_deref().unwrap_or("");
             // Un campo que no se usa casi siempre es un error de quien pide.
-            for (name, given, owner) in [("detail", e.detail.is_some(), "name"), ("items", e.items.is_some(), "list"),
-                ("end_value", e.end_value.is_some(), "number"), ("start_value", e.start_value.is_some(), "number"),
-                ("prefix", e.prefix.is_some(), "number"), ("suffix", e.suffix.is_some(), "number"), ("decimals", e.decimals.is_some(), "number")] {
-                if given && kind != owner {
-                    return Err(format!("\"{name}\" solo sirve con kind \"{owner}\"."));
+            let figures: &[&str] = &["number", "bars"];
+            for (name, given, owners) in [("detail", e.detail.is_some(), &["name"][..]), ("items", e.items.is_some(), &["list", "bars"]),
+                ("values", e.values.is_some(), &["bars"]), ("count", e.count.is_some(), &["sticker"]),
+                ("end_value", e.end_value.is_some(), &["number"]), ("start_value", e.start_value.is_some(), &["number"]),
+                ("prefix", e.prefix.is_some(), figures), ("suffix", e.suffix.is_some(), figures), ("decimals", e.decimals.is_some(), figures)] {
+                if given && !owners.contains(&kind) {
+                    return Err(format!("\"{name}\" solo sirve con kind \"{}\".", owners.join("\" o \"")));
                 }
             }
             if kind == "number" && e.end_value.is_none() {
@@ -462,9 +550,8 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             if at >= p.total() {
                 return Err(format!("El video dura {} s.", p.seconds(p.total())));
             }
-            let kind = e.kind.clone().ok_or("Falta \"kind\": title, name, number, list o note.".to_string())?;
-            let mut g = Graphic { kind, text: String::new(), detail: String::new(), items: Vec::new(), start_value: 0.0,
-                end_value: 0.0, decimals: 0, prefix: String::new(), suffix: String::new(), y: None, x: None, size: 1.0, enter: String::new() };
+            let kind = e.kind.clone().ok_or(format!("Falta \"kind\": {}.", KINDS.join(", ")))?;
+            let mut g = Graphic::new(&kind);
             describe(&mut g, e)?;
             p.texts.push(g);
             let c = Clip { item: (p.texts.len() - 1) as u32, start: at, len, origin: 0, skip: 0, num: 1, den: 1 };
@@ -473,19 +560,46 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
         }
         "captions" => {
             let old = p.captions.clone().unwrap_or(Caption { style: "word".to_string(), y: None,
-                size: 1.0, upper: false, most_words: None });
+                size: 1.0, upper: false, most_words: None, color: String::new(), text_color: String::new() });
             let style = e.style.clone().unwrap_or(old.style.clone());
             if style == "none" {
                 p.captions = None;
                 return Ok(());
             }
+            for (name, c) in [("color", &e.color), ("text_color", &e.text_color)] {
+                if let Some(c) = c {
+                    check_color(name, c)?;
+                }
+            }
             p.captions = Some(Caption {
-                style: choice("style", &style, &["word", "box", "plain", "none"])?,
+                color: e.color.clone().unwrap_or(old.color),
+                text_color: e.text_color.clone().unwrap_or(old.text_color),
+                style: choice("style", &style, &["word", "box", "plain", "label", "none"])?,
                 y: if e.y.is_some() { Some(within("y", e.y, 0.5, 0.05, 0.95)?) } else { old.y },
                 size: within("size", e.size, old.size, 0.3, 3.0)?,
                 upper: e.upper.unwrap_or(old.upper),
                 most_words: e.most_words.map(|n| n.max(1).min(20)).or(old.most_words),
             });
+            Ok(())
+        }
+        "logo" => {
+            if e.show == Some(false) {
+                p.logo = None;
+                return Ok(());
+            }
+            let old = p.logo.clone();
+            let media = e.media.clone().or(old.as_ref().map(|l| l.media.clone())).ok_or("Falta \"media\", el logo ya importado.".to_string())?;
+            if !p.find(&media)?.has_video || p.find(&media)?.drawing().is_some() {
+                return Err("El logo debe ser una imagen importada.".to_string());
+            }
+            let old = old.unwrap_or(Logo { media: String::new(), x: 0.5, y: 0.1, width: 0.34, color: String::new() });
+            let color = match e.color.as_deref() {
+                Some("none") => String::new(),
+                Some(c) => check_color("color", c).map(|_| c.to_string())?,
+                None => old.color,
+            };
+            p.logo = Some(Logo { media, x: share("x", e.x, old.x)?, y: share("y", e.y, old.y)?,
+                width: within("width", e.width, old.width, 0.02, 1.0)?, color });
             Ok(())
         }
         "loudness" => {
@@ -530,6 +644,6 @@ fn one(p: &mut Project, e: &Edit, notes: &mut Vec<String>) -> Result<(), String>
             p.progress_bar = e.show.unwrap_or(true);
             Ok(())
         }
-        _ => Err("No existe. Usa append, insert, overlay, sound, graphic, captions, progress, loudness, roll, split, remove, gap, set o delete.".to_string()),
+        _ => Err("No existe. Usa append, insert, overlay, sound, graphic, captions, logo, progress, loudness, roll, split, remove, gap, set o delete.".to_string()),
     }
 }

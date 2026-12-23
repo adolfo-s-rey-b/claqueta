@@ -2,8 +2,8 @@
 
 use crate::media::picture_path;
 use crate::video::{Plan, even};
-use crate::{color, exists, hash, make, own};
-use claqueta_draw::{Mark, Painter};
+use crate::{card, color};
+use claqueta_draw::{Mark, Painter, Theme};
 use claqueta_store::{Item, Project};
 use claqueta_sys::words;
 use claqueta_timeline::{Clip, source_frame};
@@ -53,6 +53,8 @@ pub fn edges(p: &Project, tracks: &[Vec<Clip>]) -> Vec<u64> {
             }
             if item(p, c).enter != "none" {
                 all.push(c.start + enter.min(c.len));
+            }
+            if item(p, c).leaves() != "none" {
                 all.push(c.start + c.len - leave.min(c.len));
             }
         }
@@ -86,6 +88,7 @@ fn seconds(p: &Project, frames: f64) -> String {
 struct Build<'a> {
     dir: &'a str,
     p: &'a Project,
+    theme: &'a Theme,
     width: u64,
     height: u64,
     rate: String,
@@ -99,6 +102,15 @@ impl Build<'_> {
         self.inputs.extend(args);
         self.count += 1;
         self.count - 1
+    }
+
+    /// Una imagen fija que no se acaba.
+    fn still(&mut self, path: String) -> usize {
+        let mut args = words("-loop 1 -framerate");
+        args.push(self.rate.clone());
+        args.push("-i".to_string());
+        args.push(path);
+        self.input(args)
     }
 
     /// Los cuadros de un clip desde el cuadro `at` de la linea de tiempo, ya encuadrados. Nunca se acaban.
@@ -131,7 +143,12 @@ impl Build<'_> {
             }
         }
         args.push("-i".to_string());
-        args.push(picture_path(self.dir, media));
+        let (path, mw, mh) = match media.drawing() {
+            Some((kind, style, color)) =>
+                (card::background(self.dir, self.theme, kind, style, color, self.width, self.height)?, self.width, self.height),
+            None => (picture_path(self.dir, media), media.width, media.height),
+        };
+        args.push(path);
         let n = self.input(args);
         // El color va antes de escalar. Llega en BT.709 y sale en RGB, asi que el escalado lo devuelve a video.
         let color = color::filters(self.dir, p, media, &it.color)?;
@@ -140,7 +157,8 @@ impl Build<'_> {
         }
         chain.push_str(&color);
         let rgb = media.still || !color.is_empty();
-        chain.push_str(&self.framing(it, media.width, media.height, used, clear, rgb));
+        chain.push_str(&self.framing(it, mw, mh, used, clear, rgb));
+        chain.push_str(&self.style(it, clear));
         chain.push_str(&format!(",setsar=1,tpad=start={lead}:start_mode=clone:stop=-1:stop_mode=clone,format={}",
             if clear { "yuva420p" } else { "yuv420p" }));
         let name = format!("p{n}");
@@ -148,21 +166,31 @@ impl Build<'_> {
         Ok(name)
     }
 
-    /// Escala, recorte y acercamiento.
-    fn framing(&self, it: &Item, mw: u64, mh: u64, used: u64, clear: bool, rgb: bool) -> String {
-        let (w, h) = match &it.place {
-            Some(place) => {
-                let w = even((self.width as f64 * place.width) as u64);
-                (w, even(w * mh.max(1) / mw.max(1)))
+    /// El tamano en pixeles de un clip: el de su recuadro o el del video.
+    fn size(&self, it: &Item) -> Result<(u64, u64), String> {
+        let Some(place) = &it.place else { return Ok((self.width, self.height)) };
+        let w = even((self.width as f64 * place.width) as u64);
+        let h = match place.height {
+            Some(share) => even((self.height as f64 * share) as u64),
+            None => {
+                let m = self.p.find(&it.media)?;
+                let (mw, mh) = if m.drawing().is_some() { (self.width, self.height) } else { (m.width, m.height) };
+                even(w * mh.max(1) / mw.max(1))
             }
-            None => (self.width, self.height),
         };
+        Ok((w, h))
+    }
+
+    /// Escala, recorte, recorrido y acercamiento.
+    fn framing(&self, it: &Item, mw: u64, mh: u64, used: u64, clear: bool, rgb: bool) -> String {
+        let (w, h) = self.size(it).unwrap_or((self.width, self.height));
         // Las fotos llegan en RGB y hay que decir como pasarlas a video.
         let color = if rgb { ":out_color_matrix=bt709:out_range=tv" } else { "" };
         let moving = (it.zoom - it.zoom_to).abs() > 0.0005;
         let most = if it.zoom > it.zoom_to { it.zoom } else { it.zoom_to };
         let (big_w, big_h) = (even((w as f64 * most).round() as u64), even((h as f64 * most).round() as u64));
         let (sw, sh) = if moving { (big_w, big_h) } else { (w, h) };
+        let (mut across, mut down) = (format!("{:.4}", it.focus_x), format!("{:.4}", it.focus_y));
         let mut out;
         if it.fit == "fit" && it.place.is_none() {
             out = format!("scale={big_w}:{big_h}:force_original_aspect_ratio=decrease:force_divisible_by=2{color}");
@@ -170,10 +198,32 @@ impl Build<'_> {
                 out.push_str(",format=yuva420p");
             }
             out.push_str(&format!(",pad={big_w}:{big_h}:-1:-1:color=black{}", if clear { "@0" } else { "" }));
+        } else if it.fit == "blur" && it.place.is_none() {
+            // El fondo se desenfoca pequeno y luego se agranda: se ve igual y cuesta mucho menos.
+            let (tw, th) = (even(big_w / 8), even(big_h / 8));
+            out = format!("split=2[k{n}a][k{n}b];\
+                [k{n}a]scale={tw}:{th}:force_original_aspect_ratio=increase:force_divisible_by=2{color},crop={tw}:{th},setsar=1,\
+                gblur=sigma={:.2},colorchannelmixer=rr=0.8:gg=0.8:bb=0.8,scale={big_w}:{big_h}:flags=bicubic:out_color_matrix=bt709:out_range=tv,format=yuv420p[k{n}c];\
+                [k{n}b]scale={big_w}:{big_h}:force_original_aspect_ratio=decrease:force_divisible_by=2{color},setsar=1,format=yuva420p[k{n}d];\
+                [k{n}c][k{n}d]overlay=(W-w)/2:(H-h)/2:format=yuv420", self.width.min(self.height) as f64 / 1080.0 * 4.0, n = self.count);
         } else {
             out = format!("scale={big_w}:{big_h}:force_original_aspect_ratio=increase:force_divisible_by=2{color}");
+            if it.focus_x_to.is_some() || it.focus_y_to.is_some() {
+                // Va de borde a borde sin quedarse quieto: cada extremo se ajusta a lo que se puede mostrar.
+                let k = (big_w as f64 / mw.max(1) as f64).max(big_h as f64 / mh.max(1) as f64);
+                let part = |from: f64, to: Option<f64>, seen: u64, all: f64| {
+                    let half = (seen as f64 / all / 2.0).min(0.5);
+                    let edge = |v: f64| v.max(half).min(1.0 - half);
+                    let (a, b) = (edge(from), edge(to.unwrap_or(from)));
+                    format!("({a:.5}+({:.5})*min(1,({used}+n)/{}))", b - a, it.span.max(1))
+                };
+                across = part(it.focus_x, it.focus_x_to, sw, mw as f64 * k);
+                down = part(it.focus_y, it.focus_y_to, sh, mh as f64 * k);
+                // Con el color completo el recorte avanza de a un pixel, y no de a dos.
+                out.push_str(if clear { ",format=yuva444p" } else { ",format=yuv444p" });
+            }
         }
-        out.push_str(&format!(",crop={sw}:{sh}:x='clip({:.4}*iw-ow/2,0,iw-ow)':y='clip({:.4}*ih-oh/2,0,ih-oh)'", it.focus_x, it.focus_y));
+        out.push_str(&format!(",crop={sw}:{sh}:x='clip({across}*iw-ow/2,0,iw-ow)':y='clip({down}*ih-oh/2,0,ih-oh)'"));
         if moving {
             // `perspective` interpola fracciones de pixel, asi que el movimiento no tiembla.
             let zoom = format!("({:.4}+({:.4})*min(1,({used}+in)/{}))", it.zoom, it.zoom_to - it.zoom, it.span.max(1));
@@ -184,6 +234,27 @@ impl Build<'_> {
             out.push_str(&format!(
                 ",perspective=x0='{l}':y0='{t}':x1='{l}+{w1}':y1='{t}':x2='{l}':y2='{t}+{h1}':x3='{l}+{w1}':y3='{t}+{h1}':sense=source:eval=frame:interpolation=cubic,scale={w}:{h}:flags=bicubic"
             ));
+        }
+        out
+    }
+
+    /// Desenfoque y aspecto, ya con el tamano final.
+    fn style(&self, it: &Item, clear: bool) -> String {
+        let unit = self.width.min(self.height) as f64 / 1080.0;
+        let mut out = String::new();
+        if it.blur > 0.0 {
+            out.push_str(&format!(",gblur=sigma={:.2}:steps=2", it.blur * 60.0 * unit));
+        }
+        if it.look == "mono" || it.look == "retro" {
+            out.push_str(",hue=s=0");
+        }
+        if it.look == "retro" {
+            // Rojo y azul corridos, y una linea oscura cada tantas, como una pantalla vieja.
+            let shift = (7.0 * unit).round().max(1.0);
+            let gap = ((6.0 * unit).round() as u64).max(3);
+            out.push_str(&format!(",scale=in_color_matrix=bt709:in_range=tv,format={},rgbashift=rh=-{shift}:bh={shift},\
+                scale=out_color_matrix=bt709:out_range=tv,format={},drawgrid=x=0:y=0:w=iw*2:h={gap}:t={}:c=black@0.2",
+                if clear { "gbrap" } else { "gbrp" }, if clear { "yuva420p" } else { "yuv420p" }, (gap / 3).max(1)));
         }
         out
     }
@@ -207,6 +278,8 @@ impl Build<'_> {
         let two = self.picture(&early, from, lead, false)?;
         let kind = match item(self.p, b).transition.as_ref().map(|t| t.kind.as_str()) {
             Some("slide") => "slideleft",
+            Some("up") => "slideup",
+            Some("whip") => "hblur",
             Some("zoom") => "zoomin",
             Some("flash") => "fadewhite",
             _ => "fade",
@@ -223,36 +296,63 @@ impl Build<'_> {
         Ok(name)
     }
 
-    /// Un apoyo encima de `below`, con su entrada, su salida y sus esquinas.
+    /// Un apoyo encima de `below`, con su entrada, su salida, su marco y sus esquinas.
     fn above(&mut self, below: &str, layer: &Layer, at: u64) -> Result<String, String> {
         let (enter, leave) = windows(self.p);
         let c = layer.clip;
         let it = item(self.p, &c).clone();
         let (enter, leave) = (enter.min(c.len), leave.min(c.len));
         let entering = layer.opens && it.enter != "none" && at < c.start + enter;
-        let leaving = layer.closes && it.enter != "none" && !entering && at >= c.start + c.len - leave;
+        let leaving = layer.closes && it.leaves() != "none" && !entering && at >= c.start + c.len - leave;
         // La animacion se cuenta desde su comienzo, aunque el tramo empiece despues.
         let begin = if entering { c.start } else if leaving { c.start + c.len - leave } else { at };
-        let picture = self.picture(&c, begin, 0, true)?;
-        let mut chain = String::new();
-        let mut from = picture;
-        let media = self.p.find(&it.media)?.clone();
+        let mut from = self.picture(&c, begin, 0, true)?;
+        let (mut w, mut h) = self.size(&it)?;
+        let unit = self.width.min(self.height) as f64 / 1080.0;
         if let Some(place) = &it.place {
+            let radius = place.radius * w as f64;
             if place.radius > 0.0 {
-                let w = even((self.width as f64 * place.width) as u64);
-                let h = even(w * media.height.max(1) / media.width.max(1));
-                let mask = self.mask(w, h, place.radius * w as f64)?;
+                let mask = self.still(card::frame(self.dir, w, h, radius, "#ffffff")?);
                 let name = format!("r{mask}");
                 self.graph.push(format!("[{from}]split[{name}a][{name}b]"));
                 self.graph.push(format!("[{name}b]alphaextract[{name}c]"));
-                self.graph.push(format!("[{mask}:v]format=gray,setpts=N/({})/TB[{name}d]", self.rate));
+                self.graph.push(format!("[{mask}:v]alphaextract,format=gray,setpts=N/({})/TB[{name}d]", self.rate));
                 self.graph.push(format!("[{name}c][{name}d]blend=all_mode=multiply[{name}e]"));
                 self.graph.push(format!("[{name}a][{name}e]alphamerge[{name}]"));
                 from = name;
             }
+            if !it.border.is_empty() {
+                let edge = even((14.0 * unit) as u64);
+                let radius = if place.radius > 0.0 { radius + edge as f64 } else { 0.0 };
+                (w, h) = (w + edge * 2, h + edge * 2);
+                let n = self.still(card::frame(self.dir, w, h, radius, &self.theme.color(&it.border, "#ffffff"))?);
+                self.graph.push(format!("[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setpts=N/({})/TB[m{n}a]", self.rate));
+                self.graph.push(format!("[m{n}a][{from}]overlay={edge}:{edge}:format=yuv420[m{n}]"));
+                from = format!("m{n}");
+            }
         }
+        let mut chain = String::new();
+        if it.angle != 0.0 {
+            chain.push_str(&format!("format=yuva444p,rotate={:.5}:ow='ceil(rotw({0:.5})/2)*2':oh='ceil(roth({0:.5})/2)*2':c=black@0,", it.angle.to_radians()));
+        }
+        // Lo que va de la animacion en el cuadro n, de 0 a 1, arrancando rapido.
+        let run = |len: u64, more: u64| format!("min(1,(n+{more})/{len})");
         if entering {
             chain.push_str(&format!("fade=t=in:s=0:n={enter}:alpha=1,"));
+            if it.enter == "blur" {
+                if it.place.is_some() {
+                    let side = even((90.0 * unit) as u64);
+                    chain.push_str(&format!("pad=iw+{}:ih:{side}:0:color=black@0,", side * 2));
+                }
+                for (i, sigma) in [80.0, 40.0, 18.0, 6.0].iter().enumerate() {
+                    let i = i as u64;
+                    chain.push_str(&format!("gblur=sigma={:.2}:sigmaV=0.01:steps=2:enable='between(n,{},{})',", sigma * unit, i * enter / 4, ((i + 1) * enter / 4).max(1) - 1));
+                }
+            }
+            if it.enter == "grow" {
+                let k = format!("(1-0.45*pow(1-{},3))", run(enter, 1));
+                chain.push_str(&format!("scale=w='max(2,trunc(iw*{k}/2)*2)':h='max(2,trunc(ih*{k}/2)*2)':eval=frame,"));
+            }
         } else if leaving {
             chain.push_str(&format!("fade=t=out:s=0:n={leave}:alpha=1,"));
         }
@@ -260,54 +360,69 @@ impl Build<'_> {
         let n = self.count;
         let top = format!("t{n}");
         self.graph.push(format!("[{from}]{chain}[{top}]"));
-        let (mut x, y) = match &it.place {
-            // Un recuadro no se sale ni toca el borde, salvo que ocupe casi todo el ancho.
-            Some(place) => {
-                let edge = if place.width < 0.9 { "0.025*min(W,H)" } else { "0" };
-                let inside = |share: f64, all: &str, one: &str|
-                    format!("max(min({share:.4}*{all}-{one}/2,{all}-{one}-{edge}),min({edge},({all}-{one})/2))");
-                (inside(place.x, "W", "w"), inside(place.y, "H", "h"))
+        let (mut left, mut upper) = (0.0, 0.0);
+        if let Some(place) = &it.place {
+            // Un recuadro no se sale ni toca el borde, salvo que ocupe casi todo el ancho o tenga alto propio.
+            let edge = if place.width < 0.9 && place.height.is_none() { 0.025 * self.width.min(self.height) as f64 } else { 0.0 };
+            let inside = |share: f64, all: u64, one: u64| {
+                let (all, one) = (all as f64, one as f64);
+                (share * all - one / 2.0).min(all - one - edge).max(edge.min((all - one) / 2.0))
+            };
+            (left, upper) = (inside(place.x, self.width, w), inside(place.y, self.height, h));
+        }
+        // Al girar, crecer o borrarse cambia el tamano de la imagen, pero no su centro.
+        let (mut x, mut y) = (format!("{left:.1}+({w}-w)/2"), format!("{upper:.1}+({h}-h)/2"));
+        if entering {
+            let left = format!("pow(1-{},3)", run(enter, at - begin + 1));
+            match it.enter.as_str() {
+                "slide" => x = format!("{x}+W*0.12*{left}"),
+                "rise" => y = format!("{y}+H*0.18*{left}"),
+                _ => {}
             }
-            None => ("0".to_string(), "0".to_string()),
-        };
-        if it.enter == "slide" && entering {
-            x = format!("{x}+W*0.12*pow(1-min(1,(n+{})/{enter}),3)", at - begin + 1);
+        } else if leaving {
+            let gone = format!("pow({},2)", run(leave, at - begin));
+            match it.leaves() {
+                "slide" => x = format!("{x}+W*0.12*{gone}"),
+                "drop" => y = format!("{y}+H*0.18*{gone}"),
+                _ => {}
+            }
         }
         let out = format!("o{n}");
         self.graph.push(format!("[{below}][{top}]overlay=x='{x}':y='{y}':eval=frame:format=yuv420[{out}]"));
         Ok(out)
     }
 
-    fn mask(&mut self, w: u64, h: u64, radius: f64) -> Result<usize, String> {
-        let path = format!("{}/.claqueta/cache/r-{}.png", self.dir, hash(&format!("{w} {h} {radius:.1}")));
-        if !exists(&path) {
-            let raw = format!("{path}.{}.gray", own());
-            let pixels: Vec<u8> = claqueta_draw::round_mask(w, h, radius)?.iter().skip(3).step_by(4).copied().collect();
-            std::fs::write(&raw, &pixels).map_err(|e| format!("{raw}: {e}"))?;
-            let mut args = words("-v error -nostdin -y -f rawvideo -pix_fmt gray -s");
-            args.push(format!("{w}x{h}"));
-            args.push("-i".to_string());
-            args.push(raw.clone());
-            args.extend(words("-frames:v 1 -update 1"));
-            let result = make(&path, args);
-            let _ = std::fs::remove_file(&raw);
-            result?;
-        }
-        let mut args = words("-loop 1 -framerate");
-        args.push(self.rate.clone());
-        args.push("-i".to_string());
-        args.push(path);
-        Ok(self.input(args))
+    /// El logo del video. `tint` lo pinta de un color.
+    fn logo(&mut self, below: &str, tint: &str) -> Result<String, String> {
+        let Some(logo) = self.p.logo.clone() else { return Ok(below.to_string()) };
+        let media = self.p.find(&logo.media)?;
+        let path = picture_path(self.dir, media);
+        let n = if media.still { self.still(path) } else {
+            let mut args = words("-stream_loop -1 -i");
+            args.push(path);
+            self.input(args)
+        };
+        let tint = if tint.is_empty() { &logo.color } else { tint };
+        let paint = if tint.is_empty() { String::new() } else {
+            let c = self.theme.color(tint, "#ffffff");
+            let part = |i: usize| u32::from_str_radix(&c[1 + i * 2..3 + i * 2], 16).unwrap_or(0);
+            format!("format=rgba,lutrgb=r={}:g={}:b={},", part(0), part(1), part(2))
+        };
+        let w = even((self.width as f64 * logo.width) as u64);
+        self.graph.push(format!("[{n}:v]{paint}setpts=N/({})/TB,scale={w}:-2:flags=area:out_color_matrix=bt709:out_range=tv,format=yuva420p[g{n}]", self.rate));
+        self.graph.push(format!("[{below}][g{n}]overlay=x='{:.4}*W-w/2':y='{:.4}*H-h/2':format=yuv420[l{n}]", logo.x, logo.y));
+        Ok(format!("l{n}"))
     }
 }
 
 /// Entradas y filtros que dan la imagen desde `at`, sin los textos. La salida se llama [v].
 ///
 /// `text` es el rectangulo de los textos, si el tramo tiene: llegan por la entrada estandar.
-pub fn recipe(dir: &str, p: &Project, tracks: &[Vec<Clip>], at: u64, width: u64, height: u64,
+pub fn recipe(dir: &str, p: &Project, theme: &Theme, tracks: &[Vec<Clip>], at: u64,
     text: Option<claqueta_draw::Box2>, photo: bool) -> Result<Recipe, String>
 {
-    let mut b = Build { dir, p, width, height, rate: format!("{}/{}", p.fps_num, p.fps_den), inputs: Vec::new(), count: 0, graph: Vec::new() };
+    let (width, height) = (theme.width, theme.height);
+    let mut b = Build { dir, p, theme, width, height, rate: format!("{}/{}", p.fps_num, p.fps_den), inputs: Vec::new(), count: 0, graph: Vec::new() };
     let (enter, leave) = windows(p);
     let mut layers: Vec<(usize, usize, Layer)> = Vec::new();
     for (level, track) in tracks.iter().enumerate() {
@@ -323,8 +438,9 @@ pub fn recipe(dir: &str, p: &Project, tracks: &[Vec<Clip>], at: u64, width: u64,
     let mut base = None;
     for (n, (level, _, l)) in layers.iter().enumerate() {
         let it = item(p, &l.clip);
-        let moving = it.enter != "none" && ((l.opens && at < l.clip.start + enter) || (l.closes && at + leave >= l.clip.start + l.clip.len));
-        if it.place.is_none() && !p.find(&it.media)?.alpha && (*level == 0 || !moving) {
+        let moving = (it.enter != "none" && l.opens && at < l.clip.start + enter)
+            || (it.leaves() != "none" && l.closes && at + leave >= l.clip.start + l.clip.len);
+        if it.place.is_none() && !it.cutout && !p.find(&it.media)?.alpha && (*level == 0 || !moving) {
             base = Some(n);
         }
     }
@@ -358,6 +474,12 @@ pub fn recipe(dir: &str, p: &Project, tracks: &[Vec<Clip>], at: u64, width: u64,
     }
     for (_, _, layer) in layers[above..].iter() {
         name = b.above(&name, layer, at)?;
+    }
+    // Manda el clip de mas arriba que llene la pantalla.
+    let tint = layers.iter().rev().map(|(_, _, l)| item(p, &l.clip)).find(|it| it.place.is_none() && (!it.logo.is_empty() || !it.cutout))
+        .map(|it| it.logo.clone()).unwrap_or(String::new());
+    if tint != "none" {
+        name = b.logo(&name, &tint)?;
     }
     if let Some(area) = text {
         let mut args = words("-f rawvideo -pix_fmt rgba -s");
@@ -396,7 +518,7 @@ pub fn painter(plan: &Plan, p: &Project, from: u64, to: u64) -> Result<Option<Pa
     if let Some(style) = &p.captions {
         for b in plan.bubbles.iter() {
             if b.born < to && from < b.dies {
-                marks.extend(claqueta_draw::caption_marks(&plan.theme, style, b)?);
+                marks.extend(claqueta_draw::caption_marks(&plan.theme, style, b, plan.fps)?);
             }
         }
     }

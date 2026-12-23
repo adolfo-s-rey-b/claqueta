@@ -1,0 +1,211 @@
+//! Lo que se le hace a una imagen ya dibujada: estirarla, girarla o escribirla letra por letra.
+
+use crate::scene::Mark;
+use crate::text::Sprite;
+use claqueta_raster::between;
+use std::sync::Arc;
+
+/// La imagen corrida a los lados, como si pasara muy rapido. `reach` va en pixeles.
+pub fn smear(s: &Sprite, reach: usize) -> Sprite {
+    if reach == 0 {
+        return Sprite { width: s.width, height: s.height, pixels: s.pixels.clone(), dx: s.dx, dy: s.dy };
+    }
+    let wide = s.width + reach * 2;
+    let window = (reach * 2 + 1) as u32;
+    let mut pixels = vec![0u8; wide * s.height * 4];
+    for y in 0..s.height {
+        let row = &s.pixels[y * s.width * 4..(y + 1) * s.width * 4];
+        for c in 0..4 {
+            let mut sum = 0u32;
+            for x in 0..wide {
+                // La ventana de la columna x cubre las columnas x - 2*reach a x del original.
+                if x < s.width {
+                    sum += row[x * 4 + c] as u32;
+                }
+                if x >= window as usize && x - (window as usize) < s.width {
+                    sum -= row[(x - window as usize) * 4 + c] as u32;
+                }
+                pixels[(y * wide + x) * 4 + c] = (sum / window) as u8;
+            }
+        }
+    }
+    Sprite { width: wide, height: s.height, pixels, dx: s.dx - reach as i64, dy: s.dy }
+}
+
+/// Convierte el trazo de un dibujo en cuadros sueltos, para poder girarlo.
+pub fn unroll(all: Vec<Mark>, fps: f64) -> Vec<Mark> {
+    let last = ((fps * 0.5) as u64).max(1);
+    let mut out = Vec::new();
+    for m in all.into_iter() {
+        if m.enter != "draw" {
+            out.push(m);
+            continue;
+        }
+        for i in 0..last {
+            let share = 1.0 - (1.0 - (i + 1) as f64 / last as f64).powi(3);
+            let (from, to) = ((m.born + i).max(m.from), (m.born + i + 1).min(m.to));
+            if from < to {
+                out.push(Mark { from, to, enter: "none", cut: Some((m.sprite.width as f64 * share) as i64), ..m.clone() });
+            }
+        }
+        let from = (m.born + last).max(m.from);
+        if from < m.to {
+            out.push(Mark { from, enter: "none", ..m });
+        }
+    }
+    out
+}
+
+/// La imagen sin las columnas desde `cut`.
+fn trimmed(s: &Sprite, cut: i64) -> Sprite {
+    let mut pixels = s.pixels.clone();
+    let keep = cut.max(0).min(s.width as i64) as usize;
+    for y in 0..s.height {
+        pixels[(y * s.width + keep) * 4..(y + 1) * s.width * 4].fill(0);
+    }
+    Sprite { width: s.width, height: s.height, pixels, dx: s.dx, dy: s.dy }
+}
+
+/// Gira un grupo de imagenes alrededor de su centro. `angle` va en grados, a favor del reloj.
+pub fn turn(all: &mut [Mark], angle: f64) {
+    if angle == 0.0 || all.is_empty() {
+        return;
+    }
+    let left = all.iter().map(|m| m.x + m.sprite.dx).min().unwrap_or(0);
+    let right = all.iter().map(|m| m.x + m.sprite.dx + m.sprite.width as i64).max().unwrap_or(0);
+    let top = all.iter().map(|m| m.y + m.sprite.dy).min().unwrap_or(0);
+    let bottom = all.iter().map(|m| m.y + m.sprite.dy + m.sprite.height as i64).max().unwrap_or(0);
+    let (cx, cy) = ((left + right) as f64 / 2.0, (top + bottom) as f64 / 2.0);
+    let (sin, cos) = angle.to_radians().sin_cos();
+    // Una misma imagen puede estar en muchos cuadros: se gira una sola vez.
+    let mut done: Vec<(Arc<Sprite>, Arc<Sprite>)> = Vec::new();
+    for m in all.iter_mut() {
+        let (w, h) = (m.sprite.width as f64, m.sprite.height as f64);
+        let (ox, oy) = ((m.x + m.sprite.dx) as f64 + w / 2.0 - cx, (m.y + m.sprite.dy) as f64 + h / 2.0 - cy);
+        let known = if m.cut.is_some() { None } else { done.iter().find(|d| Arc::ptr_eq(&d.0, &m.sprite)) };
+        let fresh = match (known, m.cut.take()) {
+            (Some(d), _) => d.1.clone(),
+            (None, Some(cut)) => Arc::new(rotated(&trimmed(&m.sprite, cut), sin, cos)),
+            (None, None) => {
+                let s = Arc::new(rotated(&m.sprite, sin, cos));
+                done.push((m.sprite.clone(), s.clone()));
+                s
+            }
+        };
+        m.x = (cx + ox * cos - oy * sin).round() as i64;
+        m.y = (cy + ox * sin + oy * cos).round() as i64;
+        m.sprite = fresh;
+    }
+}
+
+/// La imagen girada, con el ancla en su centro.
+fn rotated(s: &Sprite, sin: f64, cos: f64) -> Sprite {
+    let (w, h) = (s.width as f64, s.height as f64);
+    let wide = (w * cos.abs() + h * sin.abs()).ceil() as usize + 2;
+    let high = (w * sin.abs() + h * cos.abs()).ceil() as usize + 2;
+    let mut pixels = vec![0u8; wide * high * 4];
+    let at = |x: i64, y: i64, c: usize| if x < 0 || y < 0 || x >= s.width as i64 || y >= s.height as i64 { 0 } else {
+        s.pixels[(y as usize * s.width + x as usize) * 4 + c]
+    };
+    for y in 0..high {
+        for x in 0..wide {
+            let (dx, dy) = (x as f64 + 0.5 - wide as f64 / 2.0, y as f64 + 0.5 - high as f64 / 2.0);
+            let (sx, sy) = (dx * cos + dy * sin + w / 2.0 - 0.5, dy * cos - dx * sin + h / 2.0 - 0.5);
+            if sx < -1.0 || sy < -1.0 || sx > w || sy > h {
+                continue;
+            }
+            let (ix, iy) = (sx.floor(), sy.floor());
+            let (fx, fy) = (((sx - ix) * 256.0) as u32, ((sy - iy) * 256.0) as u32);
+            let (ix, iy) = (ix as i64, iy as i64);
+            for c in 0..4 {
+                pixels[(y * wide + x) * 4 + c] =
+                    between(at(ix, iy, c), at(ix + 1, iy, c), at(ix, iy + 1, c), at(ix + 1, iy + 1, c), fx.min(255), fy.min(255)) as u8;
+            }
+        }
+    }
+    Sprite { width: wide, height: high, pixels, dx: -(wide as i64) / 2, dy: -(high as i64) / 2 }
+}
+
+/// Un texto que se va a escribir signo por signo.
+pub struct Typed {
+    pub mark: Mark,
+    /// Donde empieza el texto dentro de la imagen, en pixeles.
+    pub inset: f64,
+    pub stops: Vec<f64>,
+}
+
+/// Escribe los textos uno tras otro, a `pace` signos por cuadro, con el cursor detras del ultimo signo.
+///
+/// `cursor` lleva el ancla en su borde izquierdo, a la mitad de la letra. Se queda `hold` cuadros al terminar.
+pub fn typed(all: Vec<Typed>, born: u64, pace: f64, cursor: Arc<Sprite>, hold: u64) -> Vec<Mark> {
+    let mut out = Vec::new();
+    let mut before = 0usize;
+    let when = |count: usize| born + ((count as f64) / pace) as u64;
+    let last = all.len();
+    for (n, t) in all.into_iter().enumerate() {
+        let left = t.mark.x + t.mark.sprite.dx;
+        let start = when(before);
+        let end = when(before + t.stops.len());
+        let (y, dies) = (t.mark.y, t.mark.dies);
+        for f in start..end.min(dies) {
+            let shown = t.stops.iter().enumerate().take_while(|(i, _)| when(before + i) <= f).last().map(|(_, s)| *s).unwrap_or(0.0);
+            let mut m = t.mark.clone();
+            m.from = f;
+            m.to = f + 1;
+            m.enter = "none";
+            m.cut = Some((t.inset + shown).round() as i64);
+            out.push(m);
+            out.push(tip(&cursor, left + (t.inset + shown) as i64, y, f, f + 1, born, dies));
+        }
+        if n + 1 == last {
+            let right = t.stops.last().copied().unwrap_or(0.0);
+            out.push(tip(&cursor, left + (t.inset + right) as i64, y, end.min(dies), (end + hold).min(dies), born, dies));
+        }
+        let mut m = t.mark;
+        m.from = end.min(dies);
+        m.enter = "none";
+        out.push(m);
+        before += t.stops.len();
+    }
+    out.retain(|m| m.from < m.to);
+    out
+}
+
+fn tip(cursor: &Arc<Sprite>, x: i64, y: i64, from: u64, to: u64, born: u64, dies: u64) -> Mark {
+    Mark { x, y, from, to, born, dies, enter: "none", leave: "none", ..Mark::still(cursor.clone()) }
+}
+
+/// Convierte la entrada `blur` en unos pocos cuadros cada vez menos corridos.
+pub fn blurred(all: Vec<Mark>, unit: f64, fps: f64) -> Vec<Mark> {
+    let mut out = Vec::new();
+    let step = ((fps / 30.0 * 1.4).round() as u64).max(1);
+    let mut done: Vec<(Arc<Sprite>, usize, Arc<Sprite>)> = Vec::new();
+    for m in all.into_iter() {
+        if m.enter != "blur" {
+            out.push(m);
+            continue;
+        }
+        for (i, reach) in [110.0, 62.0, 32.0, 14.0, 5.0].iter().enumerate() {
+            let reach = (reach * unit) as usize;
+            let from = m.born + step * i as u64;
+            let (from, to) = (from.max(m.from), (from + step).min(m.to));
+            if from >= to {
+                continue;
+            }
+            let sprite = match done.iter().find(|d| d.1 == reach && Arc::ptr_eq(&d.0, &m.sprite)) {
+                Some(d) => d.2.clone(),
+                None => {
+                    let s = Arc::new(smear(&m.sprite, reach));
+                    done.push((m.sprite.clone(), reach, s.clone()));
+                    s
+                }
+            };
+            out.push(Mark { sprite, from, to, enter: "none", ..m.clone() });
+        }
+        let from = (m.born + step * 5).max(m.from);
+        if from < m.to {
+            out.push(Mark { from, enter: "none", ..m });
+        }
+    }
+    out
+}

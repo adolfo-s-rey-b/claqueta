@@ -1,7 +1,8 @@
-//! Los elementos que se pueden pedir: titulo, nombre, cifra, lista, nota, subtitulos y barra de avance.
+//! Los elementos que se pueden pedir: titulo, nombre, cifra, lista, nota, barras, dibujos, subtitulos y barra de avance.
 
+use crate::effects::{Typed, blurred, turn, typed, unroll};
 use crate::scene::Mark;
-use crate::text::{Sprite, Theme, picture};
+use crate::text::{Face, Line, Sprite, Theme, check_color, picture};
 use claqueta_anim::{mix, progress, settle};
 use claqueta_captions::{Piece, group};
 use rattle_json::Serde;
@@ -10,7 +11,7 @@ use std::sync::Arc;
 /// Un elemento sobre el video. Que campos usa depende de `kind`.
 #[derive(Serde, Clone)]
 pub struct Graphic {
-    /// title, name, number, list o note.
+    /// title, name, number, list, note, bars o sticker.
     pub kind: String,
     pub text: String,
     pub detail: String,
@@ -27,55 +28,154 @@ pub struct Graphic {
     pub x: Option<f64>,
     pub size: f64,
     pub enter: String,
+    /// Como se va: fade, none, drop o slide. Vacio es fade.
+    #[serde(default)]
+    pub exit: String,
+    /// El color del fondo, o de lo que resalta si no hay fondo. Vacio es el de la marca.
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub text_color: String,
+    /// title y number: outline, block o flat. list y bars: panel o flat.
+    #[serde(default)]
+    pub style: String,
+    /// Grados, a favor del reloj.
+    #[serde(default)]
+    pub angle: f64,
+    /// Un valor por cada texto de `items`, en bars.
+    #[serde(default)]
+    pub values: Vec<f64>,
+    /// Cuantas veces se repite un dibujo, repartido por la pantalla.
+    #[serde(default)]
+    pub count: u64,
+    /// Esconde los subtitulos mientras se ve.
+    #[serde(default)]
+    pub quiet: bool,
 }
+
+impl Graphic {
+    pub fn new(kind: &str) -> Graphic {
+        Graphic { kind: kind.to_string(), text: String::new(), detail: String::new(), items: Vec::new(), start_value: 0.0, end_value: 0.0,
+            decimals: 0, prefix: String::new(), suffix: String::new(), y: None, x: None, size: 1.0, enter: String::new(),
+            exit: String::new(), color: String::new(), text_color: String::new(), style: String::new(), angle: 0.0, values: Vec::new(),
+            count: 1, quiet: false }
+    }
+}
+
+pub const KINDS: [&str; 7] = ["title", "name", "number", "list", "note", "bars", "sticker"];
+pub const ENTERS: [&str; 9] = ["none", "fade", "pop", "slide", "rise", "blur", "type", "wave", "echo"];
+pub const EXITS: [&str; 4] = ["none", "fade", "drop", "slide"];
 
 /// Como se ven los subtitulos.
 #[derive(Serde, Clone)]
 pub struct Caption {
-    /// word: la palabra que suena cambia de color. box: va en una caja. plain: sin resaltar.
+    /// word: la palabra que suena cambia de color. box: va en una caja. plain: sin resaltar. label: una etiqueta que se escribe.
     pub style: String,
     /// Sin valor, la altura y las palabras por grupo dependen del formato.
     pub y: Option<f64>,
     pub size: f64,
     pub upper: bool,
     pub most_words: Option<u64>,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub text_color: String,
 }
 
 /// Dice que le falta a un elemento, antes de guardarlo.
 pub fn check(g: &Graphic) -> Result<(), String> {
     let need = |ok: bool, what: &str| if ok { Ok(()) } else { Err(format!("A \"{}\" le falta {what}.", g.kind)) };
+    let only = |name: &str, value: &str, allowed: &[&str]| if value.is_empty() || allowed.contains(&value) { Ok(()) } else {
+        Err(format!("\"{name}\" no puede ser \"{value}\" en \"{}\". Usa: {}.", g.kind, allowed.join(", ")))
+    };
+    for (name, c) in [("color", &g.color), ("text_color", &g.text_color)] {
+        if !c.is_empty() {
+            check_color(name, c)?;
+        }
+    }
+    only("exit", &g.exit, &EXITS)?;
+    if !(g.angle >= -180.0 && g.angle <= 180.0) {
+        return Err("\"angle\" debe estar entre -180 y 180.".to_string());
+    }
+    // Escribir, ondear y dejar eco solo tienen sentido con letras sueltas.
+    let plain = ["none", "fade", "pop", "slide", "rise", "blur"];
+    match g.kind.as_str() {
+        "title" => only("enter", &g.enter, &ENTERS)?,
+        "note" => only("enter", &g.enter, &["none", "fade", "pop", "slide", "rise", "blur", "type"])?,
+        "sticker" => only("enter", &g.enter, &["none", "fade", "pop", "slide", "rise", "blur", "draw", "rain"])?,
+        _ => only("enter", &g.enter, &plain)?,
+    }
+    match g.kind.as_str() {
+        "title" | "number" => only("style", &g.style, &["outline", "block", "flat"])?,
+        "list" | "bars" => only("style", &g.style, &["panel", "flat"])?,
+        _ => only("style", &g.style, &[])?,
+    }
+    let fine = |v: f64| v.abs() < 1e12;
     match g.kind.as_str() {
         "title" | "name" | "note" => need(!g.text.trim().is_empty(), "\"text\""),
+        "sticker" => {
+            need(!g.text.trim().is_empty(), &format!("\"text\": un emoji, o {}", SHAPES.join(", ")))?;
+            if g.count == 0 || g.count > 60 { Err("\"count\" debe estar entre 1 y 60.".to_string()) } else { Ok(()) }
+        }
         "number" => {
-            let fine = |v: f64| v.abs() < 1e12;
             if !fine(g.start_value) || !fine(g.end_value) || g.decimals > 3 {
                 return Err("La cifra debe ser menor que un billon y tener hasta 3 decimales.".to_string());
             }
             Ok(())
         }
         "list" => need(!g.items.is_empty() && g.items.len() <= 8, "\"items\", de 1 a 8 textos"),
-        other => Err(format!("No existe el tipo \"{other}\". Usa title, name, number, list o note.")),
+        "bars" => {
+            need(!g.items.is_empty() && g.items.len() <= 8, "\"items\", de 1 a 8 nombres")?;
+            need(g.values.len() == g.items.len(), "\"values\", con un numero por cada nombre de \"items\"")?;
+            if g.decimals > 3 || !g.values.iter().all(|v| *v >= 0.0 && fine(*v)) || !g.values.iter().any(|v| *v > 0.0) {
+                return Err("Los valores van de 0 a un billon, con hasta 3 decimales y al menos uno mayor que 0.".to_string());
+            }
+            Ok(())
+        }
+        other => Err(format!("No existe el tipo \"{other}\". Usa: {}.", KINDS.join(", "))),
     }
 }
 
-/// Sombra suave y contorno, para que el texto se lea sobre cualquier imagen.
-fn legible(path: &str, fill: &str, size: f64) -> String {
-    format!(
-        "<defs><filter id=\"s\" x=\"-30%\" y=\"-60%\" width=\"160%\" height=\"220%\"><feGaussianBlur stdDeviation=\"{:.1}\"/></filter></defs>\
-         <path d=\"{path}\" transform=\"translate(0 {:.1})\" fill=\"#000\" fill-opacity=\"0.6\" filter=\"url(#s)\"/>\
-         <path d=\"{path}\" fill=\"none\" stroke=\"#000\" stroke-opacity=\"0.85\" stroke-width=\"{:.1}\" stroke-linejoin=\"round\"/>\
-         <path d=\"{path}\" fill=\"{fill}\"/>",
-        size * 0.08, size * 0.04, size * 0.1
-    )
+/// Las letras con su contorno (outline), con una sombra dura (block) o solas (flat).
+fn lettering(t: &Theme, line: &Line, fill: &str, size: f64, style: &str) -> String {
+    match style {
+        "flat" => line.svg(fill),
+        "block" => {
+            let mut out = String::new();
+            for i in 1..=4 {
+                let d = size * 0.014 * i as f64;
+                out.push_str(&format!("<path d=\"{}\" transform=\"translate({d:.2} {d:.2})\" fill=\"{}\" stroke=\"{}\" stroke-width=\"{:.2}\" stroke-linejoin=\"round\"/>",
+                    line.path, t.ink, t.ink, size * 0.035));
+            }
+            out + &line.svg(fill)
+        }
+        // Sombra suave y contorno, para que el texto se lea sobre cualquier imagen.
+        _ => format!(
+            "<defs><filter id=\"s\" x=\"-30%\" y=\"-60%\" width=\"160%\" height=\"220%\"><feGaussianBlur stdDeviation=\"{:.1}\"/></filter></defs>\
+             <path d=\"{path}\" transform=\"translate(0 {:.1})\" fill=\"#000\" fill-opacity=\"0.6\" filter=\"url(#s)\"/>\
+             <path d=\"{path}\" fill=\"none\" stroke=\"#000\" stroke-opacity=\"0.85\" stroke-width=\"{:.1}\" stroke-linejoin=\"round\"/>{}",
+            size * 0.08, size * 0.04, size * 0.1, line.svg(fill), path = line.path
+        ),
+    }
+}
+
+fn face<'a>(t: &'a Theme, style: &str) -> &'a Face {
+    if style == "block" { &t.title } else { &t.strong }
 }
 
 /// Un texto centrado en su ancla, con la linea base un tercio de la letra mas abajo.
-fn legible_sprite(t: &Theme, text: &str, size: f64, fill: &str) -> Result<(Arc<Sprite>, f64), String> {
-    let line = t.strong.line(text, size, 0.0, 0.0)?;
+fn legible_sprite(t: &Theme, text: &str, size: f64, fill: &str, style: &str) -> Result<(Arc<Sprite>, Line), String> {
+    let line = face(t, style).line(text, size, 0.0, 0.0)?;
     let edge = size * 0.35;
-    let body = format!("<g transform=\"translate({:.2} {:.2})\">{}</g>", -line.width / 2.0, size * 0.35, legible(&line.path, fill, size));
+    let body = format!("<g transform=\"translate({:.2} {:.2})\">{}</g>", -line.width / 2.0, size * 0.35, lettering(t, &line, fill, size, style));
     let s = picture(&body, -line.width / 2.0 - edge, -size * 0.75 - edge, line.width + edge * 2.0, size * 1.5 + edge * 2.0)?;
-    Ok((Arc::new(s), line.width))
+    Ok((Arc::new(s), line))
+}
+
+/// El bloque blanco que va delante de lo que se escribe.
+fn cursor(size: f64, wide: f64) -> Result<Arc<Sprite>, String> {
+    let body = format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"#fff\"/>", size * 0.06, -size * 0.5, size * wide, size);
+    Ok(Arc::new(picture(&body, 0.0, -size * 0.5, size * (wide + 0.06), size)?))
 }
 
 struct Token {
@@ -85,8 +185,7 @@ struct Token {
 }
 
 /// Separa en lineas que caben en `limit`. Lo que va entre *asteriscos* queda marcado.
-fn wrap(t: &Theme, text: &str, size: f64, limit: f64, strong: bool) -> Result<Vec<Vec<Token>>, String> {
-    let face = if strong { &t.strong } else { &t.soft };
+fn wrap(face: &Face, text: &str, size: f64, limit: f64) -> Result<Vec<Vec<Token>>, String> {
     let mut tokens = Vec::new();
     let mut marked = false;
     let mut stops = Vec::new();
@@ -120,15 +219,22 @@ fn length(line: &[Token], space: f64) -> f64 {
 }
 
 fn mark(sprite: Arc<Sprite>, x: f64, y: f64, born: u64, dies: u64, enter: &'static str) -> Mark {
-    Mark { sprite, x: x.round() as i64, y: y.round() as i64, from: born, to: dies, born, dies, enter, leave: true }
+    Mark { x: x.round() as i64, y: y.round() as i64, from: born, to: dies, born, dies, enter, leave: "fade", ..Mark::still(sprite) }
 }
 
-fn entrance(name: &str) -> &'static str {
+fn entrance(name: &str, usual: &'static str) -> &'static str {
     match name {
         "none" => "none",
         "fade" => "fade",
         "slide" => "slide",
-        _ => "pop",
+        "pop" => "pop",
+        "rise" => "rise",
+        "blur" => "blur",
+        "draw" => "draw",
+        // Estas se arman con varias imagenes, no con un movimiento.
+        "type" | "wave" | "rain" => "none",
+        "echo" => "pop",
+        _ => usual,
     }
 }
 
@@ -152,159 +258,439 @@ fn figure(value: i64, decimals: u64) -> String {
 
 /// Las imagenes de un elemento que vive de `born` a `dies`. `fps` ajusta lo que tarda una cifra en subir.
 pub fn graphic_marks(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String> {
+    let (w, h) = (t.width as f64, t.height as f64);
+    let mut all = match g.kind.as_str() {
+        "title" => title(t, g, born, dies, fps)?,
+        "note" => note(t, g, born, dies, fps)?,
+        "name" => name(t, g, born, dies)?,
+        "number" => number(t, g, born, dies, fps)?,
+        "list" => list(t, g, born, dies, fps)?,
+        "bars" => bars(t, g, born, dies, fps)?,
+        "sticker" => sticker(t, g, born, dies, fps)?,
+        _ => return check(g).map(|_| Vec::new()),
+    };
+    let scattered = g.kind == "sticker" && g.count > 1;
+    if !scattered {
+        inside(&mut all, w, h, g.x);
+        if g.angle != 0.0 {
+            all = unroll(all, fps);
+            turn(&mut all, g.angle);
+        }
+    }
+    let exit = EXITS.iter().find(|e| **e == g.exit).copied().unwrap_or("fade");
+    for m in all.iter_mut() {
+        // La lluvia sale de la pantalla por si sola, y el eco ya se borra.
+        m.leave = if m.enter == "echo" || m.drift != (0, 0) { "none" } else { exit };
+    }
+    Ok(blurred(all, t.unit, fps))
+}
+
+fn tall(t: &Theme) -> bool {
+    t.height > t.width
+}
+
+fn joined(line: &[Token]) -> String {
+    let words: Vec<&str> = line.iter().map(|k| k.text.as_str()).collect();
+    words.join(" ")
+}
+
+fn title(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String> {
+    let (w, h) = (t.width as f64, t.height as f64);
+    let size = 104.0 * t.unit * g.size;
+    let space = size * 0.28;
+    let text = if g.style == "block" { g.text.to_uppercase() } else { g.text.clone() };
+    let lines = wrap(face(t, &g.style), &text, size, w * 0.86)?;
+    let step = size * if g.style == "block" { 1.04 } else { 1.16 };
+    let enter = entrance(&g.enter, "pop");
+    let (plain, loud) = (t.color(&g.text_color, &t.text), t.color(&g.color, &t.accent));
+    let mut y = g.y.unwrap_or(if tall(t) { 0.24 } else { 0.5 }) * h - step * (lines.len() - 1) as f64 / 2.0;
+    let mut all = Vec::new();
+    let mut slow = Vec::new();
+    let mut whole = String::new();
+    let mut letters = 0;
+    let (top, mut widest) = (y, 0.0f64);
+    for line in lines.iter() {
+        let mut x = w / 2.0 - length(line, space) / 2.0;
+        widest = widest.max(length(line, space));
+        for k in line.iter() {
+            let fill = if k.marked { &loud } else { &plain };
+            let center = x + k.width / 2.0;
+            match g.enter.as_str() {
+                // Cada letra llega un poco despues que la anterior.
+                "wave" => {
+                    let split = k.text.chars().all(|c| (c as u32) < 0x2000);
+                    let parts: Vec<String> = if split { k.text.chars().map(|c| c.to_string()).collect() } else { vec![k.text.clone()] };
+                    let mut before = String::new();
+                    for part in parts.iter() {
+                        let from = face(t, &g.style).width(&before, size)?;
+                        before.push_str(part);
+                        let to = face(t, &g.style).width(&before, size)?;
+                        let (s, _) = legible_sprite(t, part, size, fill, &g.style)?;
+                        let start = born + (letters as f64 * 1.5 * fps / 30.0) as u64;
+                        let mut m = mark(s, x + (from + to) / 2.0, y, born, dies, "pop");
+                        m.born = start.min(dies - 1);
+                        m.from = m.born;
+                        all.push(m);
+                        letters += 1;
+                    }
+                }
+                "type" => {
+                    let (s, line) = legible_sprite(t, &k.text, size, fill, &g.style)?;
+                    let m = mark(s, center, y, born, dies, "none");
+                    letters += line.stops.len();
+                    slow.push(Typed { inset: -line.width / 2.0 - m.sprite.dx as f64, stops: line.stops, mark: m });
+                }
+                _ => {
+                    let (s, line) = legible_sprite(t, &k.text, size, fill, &g.style)?;
+                    if g.enter == "echo" {
+                        whole.push_str(&format!("<g transform=\"translate({x:.2} {:.2})\">{}</g>", y + size * 0.35, line.svg(fill)));
+                    }
+                    all.push(mark(s, center, y, born, dies, enter));
+                }
+            }
+            x += k.width + space;
+        }
+        y += step;
+    }
+    if g.enter == "type" {
+        let pace = pace(letters, 1.4, born, dies, fps);
+        all = typed(slow, born, pace, cursor(size, 0.5)?, (0.3 * fps) as u64);
+    }
+    if g.enter == "echo" {
+        let s = picture(&whole, w / 2.0 - widest / 2.0, top - size, widest, y - step - top + size * 2.0)?;
+        let mut m = mark(Arc::new(s), 0.0, 0.0, born, (born + (0.7 * fps) as u64).min(dies), "echo");
+        m.leave = "none";
+        all.insert(0, m);
+    }
+    Ok(all)
+}
+
+/// Signos por cuadro: el ritmo usual, o mas rapido si no alcanza a terminar en tres quintos de su vida.
+fn pace(letters: usize, usual: f64, born: u64, dies: u64, fps: f64) -> f64 {
+    (usual * 30.0 / fps).max(letters as f64 / ((dies - born) as f64 * 0.6).max(1.0))
+}
+
+/// Varias lineas centradas sobre una placa de color. Si se escribe, la placa va aparte.
+fn plate(f: &Face, lines: &[String], size: f64, back: &str, ink: &str, center: (f64, f64), typing: bool,
+    enter: &'static str, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String>
+{
+    let mut wide = 0.0f64;
+    for line in lines.iter() {
+        wide = wide.max(f.width(line, size)?);
+    }
+    let wide = wide + size * 0.9;
+    let high = size * 1.25 * lines.len() as f64 + size * 0.5;
+    let (x, y) = (-wide / 2.0, -high / 2.0);
+    let rect = format!("<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{wide:.1}\" height=\"{high:.1}\" rx=\"{:.1}\" fill=\"{back}\"/>", size * 0.32);
+    let base = |i: usize| y + size * 0.25 + size * 1.25 * i as f64 + size * 0.98;
+    if !typing {
+        let mut body = rect;
+        for (i, line) in lines.iter().enumerate() {
+            let at = -f.width(line, size)? / 2.0;
+            body.push_str(&f.line(line, size, at, base(i))?.svg(ink));
+        }
+        return Ok(vec![mark(Arc::new(picture(&body, x, y, wide, high)?), center.0, center.1, born, dies, enter)]);
+    }
+    let mut all = vec![mark(Arc::new(picture(&rect, x, y, wide, high)?), center.0, center.1, born, dies, "none")];
+    let mut slow = Vec::new();
+    let mut letters = 0;
+    for (i, text) in lines.iter().enumerate() {
+        let line = f.line(text, size, 0.0, size * 0.35)?;
+        let s = picture(&line.svg(ink), 0.0, -size * 0.75, line.width.max(1.0), size * 1.5)?;
+        let m = mark(Arc::new(s), center.0 - line.width / 2.0, center.1 + base(i) - size * 0.35, born, dies, "none");
+        letters += line.stops.len();
+        slow.push(Typed { inset: 0.0, stops: line.stops, mark: m });
+    }
+    all.extend(typed(slow, born, pace(letters, 1.4, born, dies, fps), cursor(size * 1.1, 0.4)?, (0.12 * fps) as u64));
+    Ok(all)
+}
+
+fn note(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String> {
+    let (w, h) = (t.width as f64, t.height as f64);
+    let size = 50.0 * t.unit * g.size;
+    let lines: Vec<String> = wrap(&t.strong, &g.text, size, w * 0.78)?.iter().map(|l| joined(l)).collect();
+    plate(&t.strong, &lines, size, &t.color(&g.color, &t.accent), &t.color(&g.text_color, &t.ink), (w / 2.0, g.y.unwrap_or(0.14) * h),
+        g.enter == "type", entrance(&g.enter, "pop"), born, dies, fps)
+}
+
+fn name(t: &Theme, g: &Graphic, born: u64, dies: u64) -> Result<Vec<Mark>, String> {
     let u = t.unit * g.size;
     let (w, h) = (t.width as f64, t.height as f64);
-    let tall = t.height > t.width;
-    let enter = entrance(&g.enter);
-    let mut all = Vec::new();
-    match g.kind.as_str() {
-        "title" => {
-            let size = 104.0 * u;
-            let space = size * 0.28;
-            let lines = wrap(t, &g.text, size, w * 0.86, true)?;
-            let step = size * 1.16;
-            let mut y = g.y.unwrap_or(if tall { 0.24 } else { 0.5 }) * h - step * (lines.len() - 1) as f64 / 2.0;
-            for line in lines.iter() {
-                let mut x = w / 2.0 - length(line, space) / 2.0;
-                for k in line.iter() {
-                    let (s, _) = legible_sprite(t, &k.text, size, if k.marked { &t.accent } else { &t.text })?;
-                    all.push(mark(s, x + k.width / 2.0, y, born, dies, enter));
-                    x += k.width + space;
-                }
-                y += step;
-            }
-        }
-        "note" => {
-            let size = 50.0 * u;
-            let lines = wrap(t, &g.text, size, w * 0.78, true)?;
-            let wide = lines.iter().map(|l| length(l, size * 0.28)).fold(0.0, |a: f64, b| a.max(b)) + size * 1.2;
-            let high = size * 1.25 * lines.len() as f64 + size * 0.6;
-            let mut body = format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{wide:.1}\" height=\"{high:.1}\" rx=\"{:.1}\" fill=\"{}\"/>",
-                -wide / 2.0, -high / 2.0, size * 0.4, t.accent);
-            for (i, line) in lines.iter().enumerate() {
-                let text: Vec<&str> = line.iter().map(|k| k.text.as_str()).collect();
-                let text = text.join(" ");
-                let at = -t.strong.width(&text, size)? / 2.0;
-                let y = -high / 2.0 + size * 0.3 + size * 1.25 * i as f64 + size * 0.98;
-                body.push_str(&format!("<path d=\"{}\" fill=\"{}\"/>", t.strong.line(&text, size, at, y)?.path, t.ink));
-            }
-            let s = picture(&body, -wide / 2.0, -high / 2.0, wide, high)?;
-            all.push(mark(Arc::new(s), w / 2.0, g.y.unwrap_or(0.14) * h, born, dies, enter));
-        }
-        "name" => {
-            let (big, small) = (56.0 * u, 38.0 * u);
-            let pad = 30.0 * u;
-            let name = t.strong.line(&g.text, big, pad * 1.6, pad + big * 0.82)?;
-            let mut wide = name.width;
-            let mut high = pad * 2.0 + big;
-            let mut body = format!("<path d=\"{}\" fill=\"{}\"/>", name.path, t.text);
-            if !g.detail.is_empty() {
-                let d = t.soft.line(&g.detail, small, pad * 1.6, pad + big * 1.12 + small)?;
-                wide = wide.max(d.width);
-                high += small * 1.4;
-                body.push_str(&format!("<path d=\"{}\" fill=\"{}\" fill-opacity=\"0.9\"/>", d.path, t.text));
-            }
-            wide += pad * 3.0;
-            let limit = w * 0.92;
-            if wide > limit {
-                return Err(format!("\"{}\" no cabe. Acorta el texto o baja \"size\".", g.text));
-            }
-            let card = format!("<rect width=\"{wide:.1}\" height=\"{high:.1}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"0.94\"/>\
-                <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"{:.1}\" fill=\"{}\"/>{body}",
-                16.0 * u, t.primary, pad * 0.6, pad, 8.0 * u, high - pad * 2.0, 4.0 * u, t.accent);
-            let s = picture(&card, 0.0, 0.0, wide, high)?;
-            let y = g.y.unwrap_or(if tall { 0.6 } else { 0.8 }) * h - high / 2.0;
-            all.push(mark(Arc::new(s), w * 0.05, y, born, dies, if g.enter.is_empty() { "slide" } else { enter }));
-        }
-        "number" => {
-            let size = 190.0 * u;
-            let unit = 10f64.powi(g.decimals as i32);
-            let whole = |v: f64| (v * unit).round() as i64;
-            let (a, b) = (whole(g.start_value), whole(g.end_value));
-            // La animacion trabaja sin signo: se corre todo hasta que el menor sea cero.
-            let low = a.min(b);
-            let climb = (1.2 * fps) as u64;
-            let climb = climb.min((dies - born) * 2 / 3).max(1);
-            let y = g.y.unwrap_or(if tall { 0.32 } else { 0.45 }) * h;
-            let text = |v: i64| format!("{}{}{}", g.prefix, figure(v, g.decimals), g.suffix);
-            // Si no cabe, se encoge a la medida del valor mas ancho.
-            let widest = t.strong.width(&text(a), size)?.max(t.strong.width(&text(b), size)?);
-            let size = if widest > w * 0.88 { size * w * 0.88 / widest } else { size };
-            let mut at = born;
-            while at < dies {
-                let p = settle(progress(at - born, climb));
-                let v = mix((a - low) as u64, (b - low) as u64, p) as i64 + low;
-                let mut end = at + 1;
-                if at - born >= climb {
-                    end = dies;
-                }
-                let (s, _) = legible_sprite(t, &text(v), size, &t.accent)?;
-                let mut m = mark(s, w / 2.0, y, born, dies, if g.enter.is_empty() { "fade" } else { enter });
-                m.from = at;
-                m.to = end;
-                all.push(m);
-                at = end;
-            }
-            if !g.text.is_empty() {
-                let label = 56.0 * u;
-                let mut line_y = y + size * 0.75;
-                for line in wrap(t, &g.text, label, w * 0.8, true)?.iter() {
-                    let words: Vec<&str> = line.iter().map(|k| k.text.as_str()).collect();
-                    let (s, _) = legible_sprite(t, &words.join(" "), label, &t.text)?;
-                    all.push(mark(s, w / 2.0, line_y, born, dies, "fade"));
-                    line_y += label * 1.2;
-                }
-            }
-        }
-        "list" => {
-            let wide = (w * 0.86).min(980.0 * u);
-            let (big, small) = (60.0 * u, 46.0 * u);
-            let pad = 48.0 * u;
-            let mut y = pad;
-            let mut body = String::new();
-            if !g.text.is_empty() {
-                for line in wrap(t, &g.text, big, wide - pad * 2.0, true)?.iter() {
-                    let words: Vec<&str> = line.iter().map(|k| k.text.as_str()).collect();
-                    y += big;
-                    body.push_str(&format!("<path d=\"{}\" fill=\"{}\"/>", t.strong.line(&words.join(" "), big, pad, y)?.path, t.accent));
-                    y += big * 0.25;
-                }
-                y += small * 0.5;
-            }
-            let mut rows: Vec<(String, f64)> = Vec::new();
-            for item in g.items.iter() {
-                let mut row = format!("<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"{:.1}\" fill=\"{}\"/>", pad + 10.0 * u, y + small * 0.68, 10.0 * u, t.accent);
-                for line in wrap(t, item, small, wide - pad * 2.0 - 44.0 * u, false)?.iter() {
-                    let words: Vec<&str> = line.iter().map(|k| k.text.as_str()).collect();
-                    y += small;
-                    row.push_str(&format!("<path d=\"{}\" fill=\"{}\"/>", t.soft.line(&words.join(" "), small, pad + 44.0 * u, y)?.path, t.text));
-                    y += small * 0.25;
-                }
-                rows.push((row, y));
-                y += small * 0.45;
-            }
-            let high = y - small * 0.45 + pad;
-            if high > h * 0.9 {
-                return Err("La lista no cabe. Usa menos textos o baja \"size\".".to_string());
-            }
-            let (left, top) = (w / 2.0 - wide / 2.0, g.y.unwrap_or(0.42) * h - high / 2.0);
-            let panel = format!("<rect width=\"{wide:.1}\" height=\"{high:.1}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"0.86\"/>{body}", 28.0 * u, t.ink);
-            all.push(mark(Arc::new(picture(&panel, 0.0, 0.0, wide, high)?), left, top, born, dies, "fade"));
-            // Los textos entran uno por uno en los dos primeros tercios.
-            let pace = ((dies - born) * 2 / 3 / rows.len() as u64).min((1.2 * fps) as u64);
-            let mut from_y = 0.0;
-            for (i, (row, end_y)) in rows.iter().enumerate() {
-                let s = picture(row, 0.0, from_y, wide, end_y - from_y + small * 0.2)?;
-                from_y = *end_y;
-                let mut m = mark(Arc::new(s), left, top, born, dies, "fade");
-                m.born = born + (fps * 0.25) as u64 + pace * i as u64;
-                m.from = m.born.min(dies);
-                all.push(m);
-            }
-        }
-        _ => check(g)?,
+    let (big, small) = (56.0 * u, 38.0 * u);
+    let pad = 30.0 * u;
+    let ink = t.color(&g.text_color, &t.text);
+    let name = t.strong.line(&g.text, big, pad * 1.6, pad + big * 0.82)?;
+    let mut wide = name.width;
+    let mut high = pad * 2.0 + big;
+    let mut body = name.svg(&ink);
+    if !g.detail.is_empty() {
+        let d = t.soft.line(&g.detail, small, pad * 1.6, pad + big * 1.12 + small)?;
+        wide = wide.max(d.width);
+        high += small * 1.4;
+        body.push_str(&format!("<g opacity=\"0.9\">{}</g>", d.svg(&ink)));
     }
-    inside(&mut all, w, h, g.x);
+    wide += pad * 3.0;
+    if wide > w * 0.92 {
+        return Err(format!("\"{}\" no cabe. Acorta el texto o baja \"size\".", g.text));
+    }
+    let card = format!("<rect width=\"{wide:.1}\" height=\"{high:.1}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"0.94\"/>\
+        <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"{:.1}\" fill=\"{}\"/>{body}",
+        16.0 * u, t.color(&g.color, &t.primary), pad * 0.6, pad, 8.0 * u, high - pad * 2.0, 4.0 * u, t.accent);
+    let s = picture(&card, 0.0, 0.0, wide, high)?;
+    let y = g.y.unwrap_or(if tall(t) { 0.6 } else { 0.8 }) * h - high / 2.0;
+    Ok(vec![mark(Arc::new(s), w * 0.05, y, born, dies, entrance(&g.enter, "slide"))])
+}
+
+fn number(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String> {
+    let u = t.unit * g.size;
+    let (w, h) = (t.width as f64, t.height as f64);
+    let size = 190.0 * u;
+    let unit = 10f64.powi(g.decimals as i32);
+    let whole = |v: f64| (v * unit).round() as i64;
+    let (a, b) = (whole(g.start_value), whole(g.end_value));
+    // La animacion trabaja sin signo: se corre todo hasta que el menor sea cero.
+    let low = a.min(b);
+    let climb = (1.2 * fps) as u64;
+    let climb = climb.min((dies - born) * 2 / 3).max(1);
+    let y = g.y.unwrap_or(if tall(t) { 0.32 } else { 0.45 }) * h;
+    let text = |v: i64| format!("{}{}{}", g.prefix, figure(v, g.decimals), g.suffix);
+    // Si no cabe, se encoge a la medida del valor mas ancho.
+    let f = face(t, &g.style);
+    let widest = f.width(&text(a), size)?.max(f.width(&text(b), size)?);
+    let size = if widest > w * 0.88 { size * w * 0.88 / widest } else { size };
+    let mut all = Vec::new();
+    let mut at = born;
+    while at < dies {
+        let p = settle(progress(at - born, climb));
+        let v = mix((a - low) as u64, (b - low) as u64, p) as i64 + low;
+        let mut end = at + 1;
+        if at - born >= climb || a == b {
+            end = dies;
+        }
+        let (s, _) = legible_sprite(t, &text(v), size, &t.color(&g.color, &t.accent), &g.style)?;
+        let mut m = mark(s, w / 2.0, y, born, dies, entrance(&g.enter, "fade"));
+        m.from = at;
+        m.to = end;
+        all.push(m);
+        at = end;
+    }
+    if !g.text.is_empty() {
+        let label = 56.0 * u;
+        let mut line_y = y + size * 0.75;
+        for line in wrap(&t.strong, &g.text, label, w * 0.8)?.iter() {
+            let (s, _) = legible_sprite(t, &joined(line), label, &t.color(&g.text_color, &t.text), if g.style == "block" { "outline" } else { &g.style })?;
+            all.push(mark(s, w / 2.0, line_y, born, dies, "fade"));
+            line_y += label * 1.2;
+        }
+    }
+    Ok(all)
+}
+
+/// El fondo de una lista o de unas barras.
+fn panel(t: &Theme, g: &Graphic, wide: f64, high: f64) -> String {
+    if g.style == "flat" { String::new() } else {
+        format!("<rect width=\"{wide:.1}\" height=\"{high:.1}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"0.86\"/>", 28.0 * t.unit * g.size,
+            t.color(&g.color, &t.ink))
+    }
+}
+
+/// El titulo de una lista o de unas barras. Devuelve el dibujo y donde termina.
+fn heading(t: &Theme, g: &Graphic, size: f64, pad: f64, wide: f64) -> Result<(String, f64), String> {
+    let mut y = pad;
+    let mut body = String::new();
+    let fill = if g.style == "flat" { t.color(&g.text_color, &t.text) } else { t.accent.clone() };
+    if !g.text.is_empty() {
+        for line in wrap(&t.strong, &g.text, size, wide - pad * 2.0)?.iter() {
+            y += size;
+            body.push_str(&t.strong.line(&joined(line), size, pad, y)?.svg(&fill));
+            y += size * 0.25;
+        }
+    }
+    Ok((body, y))
+}
+
+fn list(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String> {
+    let u = t.unit * g.size;
+    let (w, h) = (t.width as f64, t.height as f64);
+    let wide = (w * 0.86).min(980.0 * u);
+    let (big, small) = (60.0 * u, 46.0 * u);
+    let pad = 48.0 * u;
+    let ink = t.color(&g.text_color, &t.text);
+    let dot = if g.style == "flat" { t.color(&g.color, &ink) } else { t.accent.clone() };
+    let (body, mut y) = heading(t, g, big, pad, wide)?;
+    if !g.text.is_empty() {
+        y += small * 0.5;
+    }
+    let mut rows: Vec<(String, f64)> = Vec::new();
+    for item in g.items.iter() {
+        let mut row = format!("<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"{:.1}\" fill=\"{dot}\"/>", pad + 10.0 * u, y + small * 0.68, 10.0 * u);
+        for line in wrap(&t.soft, item, small, wide - pad * 2.0 - 44.0 * u)?.iter() {
+            y += small;
+            row.push_str(&t.soft.line(&joined(line), small, pad + 44.0 * u, y)?.svg(&ink));
+            y += small * 0.25;
+        }
+        rows.push((row, y));
+        y += small * 0.45;
+    }
+    let high = y - small * 0.45 + pad;
+    if high > h * 0.9 {
+        return Err("La lista no cabe. Usa menos textos o baja \"size\".".to_string());
+    }
+    let (left, top) = (w / 2.0 - wide / 2.0, g.y.unwrap_or(0.42) * h - high / 2.0);
+    let base = panel(t, g, wide, high) + &body;
+    let enter = entrance(&g.enter, "fade");
+    let mut all = vec![mark(Arc::new(picture(&base, 0.0, 0.0, wide, high)?), left, top, born, dies, enter)];
+    // Los textos entran uno por uno en los dos primeros tercios.
+    let pace = ((dies - born) * 2 / 3 / rows.len() as u64).min((1.2 * fps) as u64);
+    let mut from_y = 0.0;
+    for (i, (row, end_y)) in rows.iter().enumerate() {
+        let s = picture(row, 0.0, from_y, wide, end_y - from_y + small * 0.2)?;
+        from_y = *end_y;
+        let mut m = mark(Arc::new(s), left, top, born, dies, "fade");
+        m.born = born + (fps * 0.25) as u64 + pace * i as u64;
+        m.from = m.born.min(dies);
+        all.push(m);
+    }
+    Ok(all)
+}
+
+/// Barras verticales que crecen una tras otra. Lo que va entre *asteriscos* resalta; si nada va asi, la ultima.
+fn bars(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String> {
+    let u = t.unit * g.size;
+    let (w, h) = (t.width as f64, t.height as f64);
+    let wide = (w * 0.88).min(980.0 * u);
+    let pad = 48.0 * u;
+    let ink = t.color(&g.text_color, &t.text);
+    let loud = if g.style == "flat" { t.color(&g.color, &t.accent) } else { t.accent.clone() };
+    let (body, y) = heading(t, g, 56.0 * u, pad, wide)?;
+    let n = g.values.len() as f64;
+    let slot = (wide - pad * 2.0) / n;
+    let bar = (slot * 0.68).min(200.0 * u);
+    let names: Vec<String> = g.items.iter().map(|i| i.chars().filter(|c| *c != '*').collect()).collect();
+    let any = g.items.iter().any(|i| i.contains('*'));
+    let unit = 10f64.powi(g.decimals as i32);
+    let labels: Vec<String> = g.values.iter().map(|v| format!("{}{}{}", g.prefix, figure((v * unit).round() as i64, g.decimals), g.suffix)).collect();
+    // Todos los numeros del mismo tamano, y todos los nombres tambien: el que les deja caber.
+    let fit = |f: &Face, texts: &[String], size: f64| -> Result<f64, String> {
+        let mut widest = 0.0f64;
+        for text in texts.iter() {
+            widest = widest.max(f.width(text, size)?);
+        }
+        Ok(if widest > slot * 0.94 { size * slot * 0.94 / widest } else { size })
+    };
+    let (big, small) = (fit(&t.strong, &labels, 58.0 * u)?, fit(&t.soft, &names, 40.0 * u)?);
+    let room = 520.0 * u;
+    let floor = y + big * 1.6 + room;
+    let high = floor + small * 1.5 + pad;
+    if high > h * 0.92 {
+        return Err("Las barras no caben. Baja \"size\" o acorta el titulo.".to_string());
+    }
+    let (left, top) = (w / 2.0 - wide / 2.0, g.y.unwrap_or(0.42) * h - high / 2.0);
+    let mut base = panel(t, g, wide, high) + &body;
+    let most = g.values.iter().fold(0.0f64, |a, b| a.max(*b));
+    let mut all = Vec::new();
+    for (i, v) in g.values.iter().enumerate() {
+        let center = pad + slot * (i as f64 + 0.5);
+        let name = &names[i];
+        base.push_str(&t.soft.line(name, small, center - t.soft.width(name, small)? / 2.0, floor + small * 1.2)?.svg(&ink));
+        let marked = if any { g.items[i].contains('*') } else { i + 1 == g.items.len() };
+        let tall = (room * v / most).max(4.0 * u);
+        let rect = format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{bar:.1}\" height=\"{tall:.1}\" rx=\"{:.1}\" fill=\"{}\" fill-opacity=\"{}\"/>",
+            center - bar / 2.0, floor - tall, (8.0 * u).min(tall / 2.0), if marked { &loud } else { &ink }, if marked { "1" } else { "0.5" });
+        let start = (born + (fps * (0.2 + 0.16 * i as f64)) as u64).min(dies - 1);
+        let mut m = mark(Arc::new(picture(&rect, center - bar / 2.0, floor - tall, bar, tall)?), left, top, born, dies, "grow");
+        m.born = start;
+        m.from = start;
+        all.push(m);
+        let text = t.strong.line(&labels[i], big, center - t.strong.width(&labels[i], big)? / 2.0, floor - tall - big * 0.35)?;
+        let s = picture(&text.svg(if marked { &loud } else { &ink }), center - text.width / 2.0, floor - tall - big * 1.4, text.width, big * 1.4)?;
+        let mut m = mark(Arc::new(s), left, top, born, dies, "rise");
+        m.born = (start + (fps * 0.35) as u64).min(dies - 1);
+        m.from = m.born;
+        all.push(m);
+    }
+    all.insert(0, mark(Arc::new(picture(&base, 0.0, 0.0, wide, high)?), left, top, born, dies, entrance(&g.enter, "fade")));
+    Ok(all)
+}
+
+/// Los dibujos que se piden por su nombre. Todo lo demas se dibuja como texto o emoji.
+pub const SHAPES: [&str; 6] = ["cross", "check", "arrow", "circle", "underline", "spark"];
+
+/// El trazo de un dibujo, su medida, su grosor y su color usual.
+fn shape(t: &Theme, name: &str) -> Option<(&'static str, f64, f64, f64, String)> {
+    Some(match name {
+        "cross" => ("M14 14L86 86M86 14L14 86", 100.0, 100.0, 20.0, "#e5141b".to_string()),
+        "check" => ("M12 54L40 82L90 20", 100.0, 100.0, 18.0, "#19a974".to_string()),
+        "arrow" => ("M8 58C46 20 92 26 146 50M112 18L148 51L104 72", 160.0, 84.0, 9.0, t.text.clone()),
+        "circle" => ("M150 22C96 2 22 14 12 52C4 92 76 108 134 96C190 84 200 40 152 20C128 10 92 8 58 16", 200.0, 112.0, 6.0, t.accent.clone()),
+        "underline" => ("M8 20C60 8 130 6 192 12C140 14 92 20 56 30C100 24 140 24 168 28", 200.0, 38.0, 7.0, t.accent.clone()),
+        "spark" => ("M50 40L50 10M72 50L96 28M28 50L4 28", 100.0, 58.0, 9.0, t.accent.clone()),
+        _ => return None,
+    })
+}
+
+fn sticker(t: &Theme, g: &Graphic, born: u64, dies: u64, fps: f64) -> Result<Vec<Mark>, String> {
+    let (w, h) = (t.width as f64, t.height as f64);
+    let draw = |size: f64| -> Result<(Arc<Sprite>, f64), String> {
+        let (body, wide, high) = match shape(t, g.text.trim()) {
+            Some((path, sw, sh, thick, color)) => {
+                let k = size / sh.max(sw * 0.6);
+                (format!("<path d=\"{path}\" transform=\"translate({:.2} {:.2}) scale({k:.4})\" fill=\"none\" stroke=\"{}\" stroke-width=\"{thick}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                    -sw * k / 2.0, -sh * k / 2.0, t.color(&g.color, &color)), sw * k, sh * k)
+            }
+            None => {
+                let line = t.strong.line(g.text.trim(), size, 0.0, 0.0)?;
+                let body = format!("<g transform=\"translate({:.2} {:.2})\">{}</g>", -line.width / 2.0, size * 0.36, line.svg(&t.color(&g.color, &t.text)));
+                (body, line.width, size * 1.3)
+            }
+        };
+        Ok((Arc::new(picture(&body, -wide / 2.0, -high / 2.0, wide, high)?), high))
+    };
+    let size = 200.0 * t.unit * g.size;
+    if g.count <= 1 {
+        let usual = if matches!(g.text.trim(), "arrow" | "circle" | "underline") { "draw" } else { "pop" };
+        let y = g.y.unwrap_or(0.3) * h;
+        let (s, high) = draw(size)?;
+        if g.enter == "rain" {
+            let mut m = mark(s, w / 2.0, -high / 2.0, born, dies, "none");
+            m.drift = (0, (h + high) as i64);
+            return Ok(vec![m]);
+        }
+        return Ok(vec![mark(s, w / 2.0, y, born, dies, entrance(&g.enter, usual))]);
+    }
+    // Tres medidas, para que no parezcan copias.
+    let mut kinds = Vec::new();
+    for k in [0.5, 0.75, 1.0] {
+        kinds.push(draw(size * k * 0.6)?);
+    }
+    let life = dies - born;
+    let mut all = Vec::new();
+    for i in 0..g.count {
+        // Una sucesion que reparte los puntos sin amontonarlos y siempre da lo mismo.
+        let n = i as f64 + 1.0;
+        let (px, py, pt) = ((n * 0.7548776662).fract(), (n * 0.5698402910).fract(), (n * 0.6180339887).fract());
+        let (s, high) = kinds[(i % 3) as usize].clone();
+        let x = w * (0.06 + px * 0.88);
+        if g.enter == "rain" {
+            let fall = ((1.3 + py * 0.9) * fps) as u64;
+            let fall = fall.min(life);
+            let start = born + ((life - fall) as f64 * pt) as u64;
+            let mut m = mark(s, x, -high / 2.0, start, start + fall, "none");
+            m.drift = (0, (h + high) as i64);
+            all.push(m);
+        } else {
+            let mut m = mark(s, x, h * (0.08 + py * 0.84), born, dies, entrance(&g.enter, "pop"));
+            m.born = (born + (pt * (life as f64 * 0.5).min(fps * 1.5)) as u64).min(dies - 1);
+            m.from = m.born;
+            all.push(m);
+        }
+    }
+    if g.angle != 0.0 {
+        all = unroll(all, fps);
+        for m in all.iter_mut() {
+            turn(std::slice::from_mut(m), g.angle);
+        }
+    }
     Ok(all)
 }
 
@@ -346,7 +732,11 @@ pub struct Bubble {
 }
 
 fn caption_size(t: &Theme, c: &Caption) -> f64 {
-    78.0 * t.unit * c.size
+    if c.style == "label" { 56.0 * t.unit * c.size } else { 78.0 * t.unit * c.size }
+}
+
+fn caption_face<'a>(t: &'a Theme, c: &Caption) -> &'a Face {
+    if c.style == "label" { &t.soft } else { &t.strong }
 }
 
 /// Reparte lo dicho en grupos. `words` trae cada palabra con su primer y ultimo cuadro.
@@ -357,7 +747,10 @@ pub fn bubbles(t: &Theme, c: &Caption, words: &[(String, u64, u64)], fps: f64) -
     let mut shown: Vec<String> = Vec::new();
     let mut run = 0;
     for (i, (text, _, to)) in words.iter().enumerate() {
-        let bare = text.trim_end_matches(|x: char| x == '.' || x == ',' || x == ';' || x == ':').to_string();
+        // Una etiqueta se lee como una frase, asi que conserva sus signos.
+        let bare = if c.style == "label" { text.clone() } else {
+            text.trim_end_matches(|x: char| x == '.' || x == ',' || x == ';' || x == ':').to_string()
+        };
         let show = if c.upper { bare.to_uppercase() } else { bare };
         let rest = words.get(i + 1).map(|n| n.1.saturating_sub(*to)).unwrap_or(0);
         run += 1;
@@ -366,7 +759,7 @@ pub fn bubbles(t: &Theme, c: &Caption, words: &[(String, u64, u64)], fps: f64) -
         if stop {
             run = 0;
         }
-        pieces.push(Piece { width: t.strong.width(&show, size)?.ceil() as u32, stop });
+        pieces.push(Piece { width: caption_face(t, c).width(&show, size)?.ceil() as u32, stop });
         shown.push(show);
     }
     let most = c.most_words.unwrap_or(if t.width > t.height { 7 } else { 4 }).max(1);
@@ -407,23 +800,33 @@ pub fn bubbles(t: &Theme, c: &Caption, words: &[(String, u64, u64)], fps: f64) -
 }
 
 /// Dibuja un grupo: la palabra que suena resalta y las demas quedan quietas.
-pub fn caption_marks(t: &Theme, c: &Caption, g: &Bubble) -> Result<Vec<Mark>, String> {
+pub fn caption_marks(t: &Theme, c: &Caption, g: &Bubble, fps: f64) -> Result<Vec<Mark>, String> {
     let limit = t.width as f64 * 0.84;
     let squeeze = if g.width as f64 > limit { limit / g.width as f64 } else { 1.0 };
     let size = caption_size(t, c) * squeeze;
     let usual = if t.height > t.width { 0.7 } else if t.height == t.width { 0.8 } else { 0.86 };
     let y = c.y.unwrap_or(usual) * t.height as f64;
+    let (plain, loud) = (t.color(&c.text_color, &t.text), t.color(&c.color, &t.accent));
+    if c.style == "label" {
+        let words: Vec<&str> = g.words.iter().map(|w| w.0.as_str()).collect();
+        let mut all = plate(&t.soft, &[words.join(" ")], size, &loud, &t.color(&c.text_color, &t.ink), (t.width as f64 / 2.0, y), true, "none",
+            g.born, g.dies, fps)?;
+        for m in all.iter_mut() {
+            m.leave = "none";
+        }
+        return Ok(all);
+    }
     let mut x = t.width as f64 / 2.0 - g.width as f64 * squeeze / 2.0;
     let mut all = Vec::new();
     for (i, (text, width, at)) in g.words.iter().enumerate() {
         let wide = *width as f64 * squeeze;
         let center = x + wide / 2.0;
         x += wide + size * 0.3;
-        let (still, _) = legible_sprite(t, text, size, &t.text)?;
+        let (still, _) = legible_sprite(t, text, size, &plain, "outline")?;
         let start = (*at).max(g.born).min(g.dies);
         let stop = g.words.get(i + 1).map(|n| n.2).unwrap_or(g.dies).min(g.dies).max(start);
         let part = |s: Arc<Sprite>, from: u64, to: u64| Mark {
-            sprite: s, x: center.round() as i64, y: y.round() as i64, from, to, born: g.born, dies: g.dies, enter: "none", leave: false,
+            x: center.round() as i64, y: y.round() as i64, from, to, born: g.born, dies: g.dies, ..Mark::still(s)
         };
         if c.style == "plain" {
             all.push(part(still, g.born, g.dies));
@@ -439,11 +842,11 @@ pub fn caption_marks(t: &Theme, c: &Caption, g: &Bubble) -> Result<Vec<Mark>, St
             let active = if c.style == "box" {
                 let line = t.strong.line(text, size, -wide / 2.0, size * 0.35)?;
                 let (bw, bh) = (wide + size * 0.36, size * 1.34);
-                let body = format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"{bh:.1}\" rx=\"{:.1}\" fill=\"{}\"/><path d=\"{}\" fill=\"{}\"/>",
-                    -bw / 2.0, -bh / 2.0, size * 0.22, t.accent, line.path, t.ink);
+                let body = format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"{bh:.1}\" rx=\"{:.1}\" fill=\"{}\"/>{}",
+                    -bw / 2.0, -bh / 2.0, size * 0.22, loud, line.svg(&t.ink));
                 Arc::new(picture(&body, -bw / 2.0, -bh / 2.0, bw, bh)?)
             } else {
-                legible_sprite(t, text, size, &t.accent)?.0
+                legible_sprite(t, text, size, &loud, "outline")?.0
             };
             let mut m = part(active, start, stop);
             m.born = start;
@@ -460,7 +863,7 @@ pub fn progress_marks(t: &Theme, total: u64) -> Result<Vec<Mark>, String> {
     let body = format!("<rect width=\"{}\" height=\"{high}\" fill=\"{}\"/>", t.width, t.accent);
     let s = picture(&body, 0.0, 0.0, t.width as f64, high)?;
     let mut m = mark(Arc::new(s), 0.0, 0.0, 0, total, "fill");
-    m.leave = false;
+    m.leave = "none";
     Ok(vec![m])
 }
 
@@ -473,6 +876,6 @@ pub fn clock_marks(t: &Theme, seconds: f64, at: u64) -> Result<Vec<Mark>, String
     let (w, h) = (line.width + size * 0.6, size * 1.3);
     let body = format!("<rect width=\"{w:.1}\" height=\"{h:.1}\" fill=\"#000\"/><path d=\"{}\" fill=\"#fff\"/>", line.path);
     let mut m = mark(Arc::new(picture(&body, 0.0, 0.0, w, h)?), 0.0, t.height as f64 - h, at, at + 1, "none");
-    m.leave = false;
+    m.leave = "none";
     Ok(vec![m])
 }

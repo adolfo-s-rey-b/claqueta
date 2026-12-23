@@ -18,8 +18,9 @@ struct Voice {
     /// Muestra del archivo que suena en `start`.
     source: u64,
     gain: f64,
-    fade_in: bool,
-    fade_out: bool,
+    /// Cuanto dura la rampa de cada borde, en muestras.
+    fade_in: u64,
+    fade_out: u64,
     duck: bool,
 }
 
@@ -232,11 +233,11 @@ fn add(v: &Voice, f: &mut File, at: u64, end: u64, sum: &mut [f64], level: &[u64
     for i in 0..bytes.len() / 4 {
         let t = first + i as u64;
         let mut gain = v.gain;
-        if v.fade_in && t - v.start < FADE {
-            gain *= (t - v.start) as f64 / FADE as f64;
+        if t - v.start < v.fade_in {
+            gain *= (t - v.start) as f64 / v.fade_in as f64;
         }
-        if v.fade_out && v.end - 1 - t < FADE {
-            gain *= (v.end - 1 - t) as f64 / FADE as f64;
+        if v.end - 1 - t < v.fade_out {
+            gain *= (v.end - 1 - t) as f64 / v.fade_out as f64;
         }
         if !level.is_empty() {
             let i = (t / cell) as usize;
@@ -255,6 +256,7 @@ fn add(v: &Voice, f: &mut File, at: u64, end: u64, sum: &mut [f64], level: &[u64
 
 fn voices(dir: &str, p: &Project) -> Result<Vec<Voice>, String> {
     let sample = |frame: u64| sample_at(frame, p.sample_rate, p.fps_num, p.fps_den);
+    let ramp = |seconds: f64| ((seconds * p.sample_rate as f64) as u64).max(FADE);
     let mut all: Vec<Voice> = Vec::new();
     for track in p.audio.iter() {
         // Donde empezaria a sonar el clip siguiente si continuara el anterior.
@@ -276,7 +278,7 @@ fn voices(dir: &str, p: &Project) -> Result<Vec<Voice>, String> {
             let follows = flow == Some((c.start, c.item, c.origin, c.skip));
             if follows {
                 if let Some(last) = all.last_mut() {
-                    last.fade_out = false;
+                    last.fade_out = 0;
                 }
             }
             all.push(Voice {
@@ -285,8 +287,8 @@ fn voices(dir: &str, p: &Project) -> Result<Vec<Voice>, String> {
                 end: sample(c.start + c.len),
                 source,
                 gain: 10.0f64.powf((item.volume_db + evening) / 20.0),
-                fade_in: !follows,
-                fade_out: true,
+                fade_in: if follows { 0 } else { ramp(item.fade_in) },
+                fade_out: ramp(item.fade_out),
                 duck: item.duck,
             });
             flow = Some((c.start + c.len, c.item, c.origin, c.skip + c.len));

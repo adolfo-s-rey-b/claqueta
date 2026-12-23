@@ -75,7 +75,7 @@ impl Plan {
             }
         }
         let bubbles = match &p.captions {
-            Some(c) => claqueta_draw::bubbles(&theme, c, spoken, fps)?,
+            Some(c) => apart(&theme, c, spoken, &graphics, fps)?,
             None => Vec::new(),
         };
         Ok(Plan { theme, fps, graphics, bubbles, clock: false, brand: text })
@@ -106,8 +106,25 @@ impl Plan {
         if p.progress_bar {
             out.push_str(&format!("p {} {}", when(0), p.total()));
         }
-        if out.is_empty() { Ok(out) } else { Ok(format!("textos v1 {} {out}", self.brand)) }
+        if out.is_empty() { Ok(out) } else { Ok(format!("textos v2 {} {out}", self.brand)) }
     }
+}
+
+/// Los subtitulos, sin lo que se dice mientras se ve un texto que los reemplaza.
+fn apart(t: &Theme, c: &claqueta_draw::Caption, spoken: &[Spoken], graphics: &[(Graphic, u64, u64, u64, u64)], fps: f64) -> Result<Vec<Bubble>, String> {
+    let mut quiet: Vec<(u64, u64)> = graphics.iter().filter(|g| g.0.quiet).map(|g| (g.3, g.4)).collect();
+    quiet.sort();
+    let mut all = Vec::new();
+    let mut from = 0;
+    for (start, end) in quiet.into_iter().chain([(u64::MAX, u64::MAX)]) {
+        let words: Vec<Spoken> = spoken.iter().filter(|w| from <= w.1 && w.1 < start).cloned().collect();
+        for mut b in claqueta_draw::bubbles(t, c, &words, fps)? {
+            b.dies = b.dies.min(start);
+            all.push(b);
+        }
+        from = from.max(end);
+    }
+    Ok(all)
 }
 
 struct Task {
@@ -135,8 +152,8 @@ pub fn render(dir: &str, p: &Project, spoken: &[Spoken], out: &str, quality: Qua
     let mut names = Vec::new();
     let mut tasks: Vec<Task> = Vec::new();
     for piece in list.iter() {
-        let picture = layers::recipe(dir, p, &tracks, piece.start, width, height, None, false)?;
-        let key = format!("v2 {}\n{}\n{}\n{}", picture.args.join("\n"), piece.end - piece.start, encoder(p, quality).join(" "),
+        let picture = layers::recipe(dir, p, &plan.theme, &tracks, piece.start, None, false)?;
+        let key = format!("v3 {}\n{}\n{}\n{}", picture.args.join("\n"), piece.end - piece.start, encoder(p, quality).join(" "),
             plan.key(p, piece.start, piece.end)?);
         let name = format!("t-{}.mp4", hash(&key));
         if !exists(&format!("{folder}/{name}")) && !tasks.iter().any(|t| t.name == name) {
@@ -191,7 +208,7 @@ fn encoder(p: &Project, quality: Quality) -> Vec<String> {
 /// Produce un tramo. Los textos se pintan aqui y viajan a FFmpeg cuadro por cuadro.
 fn shoot(dir: &str, p: &Project, plan: &Plan, tracks: &[Vec<Clip>], task: &Task, out: &str, quality: Quality) -> Result<(), String> {
     let mut painter = layers::painter(plan, p, task.from, task.to)?;
-    let recipe = layers::recipe(dir, p, tracks, task.from, plan.theme.width, plan.theme.height, painter.as_ref().map(|x| x.area), !out.ends_with(".mp4"))?;
+    let recipe = layers::recipe(dir, p, &plan.theme, tracks, task.from, painter.as_ref().map(|x| x.area), !out.ends_with(".mp4"))?;
     let mut args = words("-v error -y");
     args.extend(recipe.args);
     args.push("-frames:v".to_string());
@@ -342,7 +359,7 @@ pub fn layout(dir: &str, p: &Project, spoken: &[Spoken]) -> Result<Vec<Placed>, 
     if let Some(style) = &p.captions {
         for b in plan.bubbles.iter() {
             let words: Vec<&str> = b.words.iter().map(|w| w.0.as_str()).collect();
-            let marks = claqueta_draw::caption_marks(&plan.theme, style, b)?;
+            let marks = claqueta_draw::caption_marks(&plan.theme, style, b, plan.fps)?;
             all.push(around(format!("El subtitulo \"{}\"", words.join(" ")), true, b.born, b.dies, 0, &marks));
         }
     }
